@@ -42,6 +42,7 @@ caps those checks, so the run time stays bounded on large orders.
 from __future__ import annotations
 
 import random
+import time
 
 Pattern = tuple[int, ...]
 
@@ -52,6 +53,7 @@ _DIVES = 3              # residual rounds
 _MAX_ROUNDS = 40        # pricing rounds per column generation
 _NEW_PER_ROUND = 12     # patterns added per pricing round
 _ILP_SECONDS = 5
+_PLAN_SECONDS = 15      # all of one ``best_plan``'s integer programs together
 GOOD_FILL = 0.80        # a sheet this full that uses up its parts is kept as it is…
 KEEP_MAX_EXTRA = 0.05   # …while the plan then costs at most this much more
 
@@ -107,21 +109,26 @@ def best_plan(quantities: list[int], pools: list[tuple], *,
     if not have_solver():
         return None
     q = [int(x) for x in quantities]
-    cheapest = _plan_rest(q, pools, [])
+    # Each integer program may take up to _ILP_SECONDS; a big order can try
+    # dozens of kept programs, so the whole plan gets one deadline.
+    deadline = time.monotonic() + _PLAN_SECONDS
+    cheapest = _plan_rest(q, pools, [], deadline)
     if cheapest is None or not areas:
         return None if cheapest is None else cheapest[1]
     best, kept = cheapest, []
     for entry in _good_programs(q, pools, areas, good_fill):
+        if time.monotonic() >= deadline:
+            break                       # out of time: the best plan so far
         taken = {i for _, _, p, _ in kept for i, c in enumerate(p) if c}
         if taken & {i for i, c in enumerate(entry[2]) if c}:
             continue
-        trial = _plan_rest(q, pools, kept + [entry])
+        trial = _plan_rest(q, pools, kept + [entry], deadline)
         if trial is not None and trial[0] <= cheapest[0] * (1 + max_extra) + _EPS:
             best, kept = trial, kept + [entry]
     return best[1]
 
 
-def _plan_rest(q, pools, kept):
+def _plan_rest(q, pools, kept, deadline: float | None = None):
     """``(price, plan)``: the ``kept`` entries, and the cheapest plan for the
     parts not on them from the candidates without those parts; None if the
     candidates can't cover them."""
@@ -136,7 +143,8 @@ def _plan_rest(q, pools, kept):
                 for p in _maximal([p for p in pool if not any(p[i] for i in taken)], rest)]
     if not patterns:
         return None
-    plan = _ilp(rest, [p for _, p in patterns], [pools[t][0] for t, _ in patterns])
+    plan = _ilp(rest, [p for _, p in patterns], [pools[t][0] for t, _ in patterns],
+                deadline=deadline)
     if plan is None:
         return None
     entries = [(r, counts, (patterns[k][0], pools[patterns[k][0]][1][patterns[k][1]]))
@@ -338,7 +346,8 @@ def _duals(q, patterns):
     return None if res is None else [-d for d in res.ineqlin.marginals]
 
 
-def _ilp(q, patterns, prices=None) -> list[tuple[int, int, Pattern]] | None:
+def _ilp(q, patterns, prices=None, *,
+         deadline: float | None = None) -> list[tuple[int, int, Pattern]] | None:
     """``[(pattern index, repeats, counts)]`` making exactly ``q``: the lowest
     price (each pattern's sheet ``prices``, all 1 when not given: the fewest
     sheets), then the fewest programs.
@@ -349,7 +358,9 @@ def _ilp(q, patterns, prices=None) -> list[tuple[int, int, Pattern]] | None:
     cut a whole number of times plus at most one copy with pieces left off,
     which is a program of its own. The second step is the hard one; if it
     runs out of time, its best plan so far is used, or the first step's with
-    the surplus taken off — at the lowest price either way."""
+    the surplus taken off — at the lowest price either way. Each step gets
+    at most ``_ILP_SECONDS``, less when ``deadline`` (``time.monotonic``) is
+    nearer."""
     import numpy as np
     from scipy.optimize import Bounds, LinearConstraint, milp
     m, n = len(patterns), len(q)
@@ -358,7 +369,7 @@ def _ilp(q, patterns, prices=None) -> list[tuple[int, int, Pattern]] | None:
     price = np.array(prices if prices is not None else [1.0] * m, dtype=float)
     cheapest = milp(price, constraints=[LinearConstraint(a, lb=np.array(q, dtype=float))],
                     integrality=np.ones(m), bounds=Bounds(0, upper),
-                    options={"time_limit": _ILP_SECONDS})
+                    options={"time_limit": _seconds_left(deadline)})
     if cheapest.x is None:
         return None
 
@@ -393,7 +404,7 @@ def _ilp(q, patterns, prices=None) -> list[tuple[int, int, Pattern]] | None:
     fewest = milp(cost, constraints=[LinearConstraint(np.array(rows), np.array(lbs),
                                                       np.array(ubs))],
                   integrality=np.ones(nv), bounds=Bounds(0, upper_b),
-                  options={"time_limit": _ILP_SECONDS})
+                  options={"time_limit": _seconds_left(deadline)})
     if fewest.x is None:
         x = [int(round(v)) for v in cheapest.x]
         return [(k, r, patterns[k]) for k, r in enumerate(x) if r > 0]
@@ -405,6 +416,14 @@ def _ilp(q, patterns, prices=None) -> list[tuple[int, int, Pattern]] | None:
             if any(left):
                 plan.append((k, 1, left))
     return plan
+
+
+def _seconds_left(deadline: float | None) -> float:
+    """An integer program's time limit: ``_ILP_SECONDS``, or what is left
+    before ``deadline`` (at least half a second, so it can still find a plan)."""
+    if deadline is None:
+        return _ILP_SECONDS
+    return max(0.5, min(_ILP_SECONDS, deadline - time.monotonic()))
 
 
 def _trim(q, plan):
