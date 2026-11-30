@@ -4,7 +4,10 @@ Python can't read DWG (AutoCAD's closed format), so a converter does it, the
 first one found of:
 
 1. **ODA File Converter** (free, most reliable): ezdxf's ``odafc`` add-on runs
-   it when it is installed (``odafc.is_installed()``).
+   it. It is found by the ``ODA_BIN`` environment variable, or on Windows in
+   ``C:\\Program Files\\ODA\\ODAFileConverter*`` (the installer puts the version
+   in the folder name, which ezdxf's own default path lacks; the newest wins),
+   or by ezdxf's default (``odafc.is_installed()``).
 2. **LibreDWG**'s ``dwg2dxf`` (open source): the ``LIBREDWG_BIN`` environment
    variable, ``bin/dwg2dxf`` (on Windows ``bin/libredwg-win64/dwg2dxf.exe``, the
    official build with its DLLs), or ``dwg2dxf`` on the ``PATH``.
@@ -42,9 +45,34 @@ class ConversionError(Exception):
     """The DWG could not be converted; the message says why, in Finnish."""
 
 
+def oda_executable() -> str | None:
+    """The ODA File Converter to run when ezdxf's default path misses it:
+    ``ODA_BIN``, or on Windows the newest ``ODAFileConverter*`` folder under
+    Program Files. None leaves ezdxf's own setting."""
+    env = os.environ.get("ODA_BIN")
+    if env and pathlib.Path(env).is_file():
+        return env
+    if sys.platform != "win32":
+        return None
+    found = []
+    for root in {os.environ.get("ProgramFiles", r"C:\Program Files"), r"C:\Program Files"}:
+        found += pathlib.Path(root, "ODA").glob("ODAFileConverter*/ODAFileConverter.exe")
+    return str(max(found, key=lambda p: _version_key(p.parent.name))) if found else None
+
+
+def _version_key(folder: str) -> tuple[int, ...]:
+    """"ODAFileConverter 26.4.0" → (26, 4, 0), so the newest folder sorts last."""
+    digits = folder.removeprefix("ODAFileConverter").strip()
+    return tuple(int(d) for d in digits.split(".") if d.isdigit())
+
+
 def _oda_installed() -> bool:
     try:
+        import ezdxf
         from ezdxf.addons import odafc
+        if exe := oda_executable():
+            ezdxf.options.set("odafc-addon", "win_exec_path", exe)
+            ezdxf.options.set("odafc-addon", "unix_exec_path", exe)
         return odafc.is_installed()
     except Exception:  # noqa: BLE001 — a broken ODA setup is "not installed"
         return False
