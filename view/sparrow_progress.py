@@ -51,6 +51,7 @@ class SparrowProgress:
             self._active: dict[int, str] = {}       # index: "w×h", sizes under way
             self._since: dict[int, int] = {}        # index: runs when it started
             self._placed: dict[tuple, tuple[int, int]] = {}
+            self._mixing = False                    # every size done: planning across sizes
 
     def run_started(self) -> None:
         with self._lock:
@@ -66,6 +67,8 @@ class SparrowProgress:
                 self._done.add(kw["index"])
                 self._active.pop(kw["index"], None)
                 self._placed.pop((max(kw["w"], kw["h"]), min(kw["w"], kw["h"])), None)
+            elif kind == "mix":
+                self._mixing = True
             elif kind == "sheet":
                 self._placed[(kw["w"], kw["h"])] = (kw["placed"], kw["total"])
 
@@ -84,7 +87,9 @@ class SparrowProgress:
             sizes = ", ".join(self._active[i] for i in sorted(self._active)) or "—"
             text = (f"levykoko {sizes} ({len(self._done)}/{self._size_count} valmis)"
                     f" · yritys {self._runs}")
-            if self._placed:
+            if self._mixing:
+                text = "levykoot valmiit · lasketaan levykokojen yhdistelmää"
+            elif self._placed:
                 placed = min(p for p, _ in self._placed.values())
                 total = next(iter(self._placed.values()))[1]
                 text += f" · sijoitettu {placed}/{total} kpl"

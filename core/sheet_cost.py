@@ -274,7 +274,8 @@ def compute_options(
 
     ``workers`` sizes are packed at once (threads: worth it when ``pack``
     waits on a solver process, as Sparrow's does); the options keep the
-    sizes' order either way. ``on_progress("size_done", ...)`` follows each.
+    sizes' order either way. ``on_progress("size_done", ...)`` follows each,
+    and ``on_progress("mix")`` comes before the plan over several sizes.
 
     ``stock`` (sheets in stock by size, Monitor's) marks an option that needs
     more sheets of a size than there are as ``short`` (``cheapest_index``
@@ -324,6 +325,8 @@ def compute_options(
                for packing in packings]
 
     if mix is not None:
+        if on_progress is not None:
+            on_progress("mix")
         prices = [sheet_eur(sw, sh, ppt, thickness_mm, material, margin_pct)
                   for sw, sh, ppt in candidates]
         if stock:
