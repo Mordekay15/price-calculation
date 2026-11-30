@@ -46,6 +46,7 @@ class Sheet:
     size: str          # "1250x2500"
     price_eur: float   # per sheet
     eur_per_tn: float
+    stock: float       # sheets in stock (Saldo)
 
 
 def parse_monitor_csv(file_bytes: bytes) -> dict:
@@ -56,7 +57,8 @@ def parse_monitor_csv(file_bytes: bytes) -> dict:
 def parse_monitor_report(file_bytes: bytes) -> dict:
     """``data`` (price rows), ``flagged`` (sheets left out for an odd price) and
     ``skipped`` (rows that are not a priced metal sheet), the last two as
-    short lines for the sidebar."""
+    short lines for the sidebar, and ``stock``: sheets in stock by
+    ``stock_key``."""
     sheets, skipped = [], []
     for row in _rows(file_bytes):
         name = row.get("tuotenimi", "").strip()
@@ -74,7 +76,13 @@ def parse_monitor_report(file_bytes: bytes) -> dict:
         "data":    {SECTION: _price_rows(keep)},
         "flagged": [_flag_line(s, flagged[s]) for s in flagged],
         "skipped": skipped,
+        "stock":   {stock_key(s.material, s.thickness, s.size): s.stock for s in sheets},
     }
+
+
+def stock_key(material: str, thickness: str, size: str) -> str:
+    """'DC01 AmO | 1.5 | 1250x2500': one sheet's key in the saved stock."""
+    return f"{material} | {thickness} | {size}"
 
 
 # ── CSV ───────────────────────────────────────────────────────────────────────
@@ -127,6 +135,7 @@ def _sheet(row: dict, name: str) -> tuple[Sheet | None, str]:
         size=f"{w}x{l}",
         price_eur=price,
         eur_per_tn=price / kg * 1000,
+        stock=_number(row.get("saldo", "")) or 0.0,
     ), ""
 
 

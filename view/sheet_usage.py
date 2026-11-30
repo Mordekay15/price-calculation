@@ -7,6 +7,8 @@ last row may cut the parts from several sizes (``SheetOption.mix``)."""
 
 import pandas as pd
 
+from core.suppliers import monitor_stock
+
 from core.pricing import COPPER_MATERIAL
 from core.sheet_cost import (
     GroupCost,
@@ -54,12 +56,13 @@ def render_group(
     else:
         options = [with_last_share(o, typed / 100) for o in result.options]
     cheapest_idx = cheapest_index(options)
+    stock = monitor_stock(material, thickness)
 
     # The layout and metrics go above the table but depend on the row picked
     # in it: reserve their place, draw the table, then fill it.
     answer = st.container()
     event = st.dataframe(
-        _styled_table(_table_rows(options, result.n_pieces, cheapest_idx), cheapest_idx),
+        _styled_table(_table_rows(options, result.n_pieces, cheapest_idx, stock), cheapest_idx),
         width="stretch",
         hide_index=True,
         on_select="rerun",
@@ -76,6 +79,7 @@ def render_group(
         if not is_headless():
             draw_layout(active)
         _render_summary(active, result.n_pieces)
+        _render_stock(active, stock)
         _render_last_share(active, share_key)
 
     _render_breakdown(material, thickness, thickness_mm, margin_pct, result, active)
@@ -125,6 +129,21 @@ def _render_summary(active: SheetOption, n_pieces: int) -> None:
                 help="Osien pinta-ala veloitettujen levyjen pinta-alasta.")
 
 
+def _short_of_stock(o: SheetOption, stock: dict) -> list[str]:
+    """The sizes of ``o`` that need more sheets than Monitor has in stock."""
+    sizes = o.mix or [o]
+    return [f"{fmt_m(m.sw)} × {fmt_m(m.sh)} m: tarvitaan {m.sheets_needed}, "
+            f"varastossa {stock[(m.sw, m.sh)]:g}"
+            for m in sizes
+            if (m.sw, m.sh) in stock and m.sheets_needed > stock[(m.sw, m.sh)]]
+
+
+def _render_stock(active: SheetOption, stock: dict) -> None:
+    short = _short_of_stock(active, stock)
+    if short:
+        st.warning("Varasto ei riitä (Monitor): " + " · ".join(short))
+
+
 def _render_last_share(active: SheetOption, key: str) -> None:
     """What the last sheet is charged: the next quarter up from what its
     parts need, or a share typed over it."""
@@ -166,13 +185,23 @@ def _price_label(o: SheetOption) -> str:
     return f"{o.sheet_price_eur:,.2f}"
 
 
-def _table_rows(options: list[SheetOption], n_pieces: int, cheapest_idx: int | None) -> list[dict]:
-    """The sheet-size table; a size the pieces don't fit keeps only its price."""
+def _stock_label(o: SheetOption, stock: dict) -> str:
+    """Sheets of the size in stock (Monitor's Saldo); several sizes in order."""
+    sizes = o.mix or [o]
+    return " + ".join(f"{stock[(m.sw, m.sh)]:g}" if (m.sw, m.sh) in stock else "–"
+                      for m in sizes)
+
+
+def _table_rows(options: list[SheetOption], n_pieces: int, cheapest_idx: int | None,
+                stock: dict | None = None) -> list[dict]:
+    """The sheet-size table; a size the pieces don't fit keeps only its price.
+    With ``stock`` (a Monitor material) each size also shows the sheets in stock."""
     rows = []
     for i, o in enumerate(options):
         row = {
             "Levykoko":          _size_label(o),
             "Levyn hinta (€)":   _price_label(o),
+            **({"Varastossa (kpl)": _stock_label(o, stock)} if stock else {}),
             # None, not "": a number column with a text cell can't be sent
             # to the browser as Arrow and Streamlit logs a traceback.
             "Tarvittavat levyt": None,
