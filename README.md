@@ -435,8 +435,11 @@ It checks the programs above, unblocks the copied files (Windows marks files
 from a ZIP), makes `.venv` and installs `requirements.txt` (the server needs
 internet access to pypi.org for this), checks that Sparrow runs, installs and
 starts the `StremetPrice` service (starts with Windows, restarts after a
-crash, logs in `logs\app.log`), opens the port in the firewall and waits until
-the app answers. People then open `http://<server>:8501`.
+crash, logs in `logs\app.log`) and waits until the app answers.
+
+The script does not change the firewall. Allow inbound TCP 8501 on the server
+yourself (Windows Defender Firewall, or ask IT); then people open
+`http://<server>:8501`.
 
 To update, copy the new version's files over the app folder and run the
 same script again: it updates the packages and restarts the service.

@@ -17,8 +17,10 @@
          (needs internet access to pypi.org),
       4. checks that Sparrow runs,
       5. installs or updates the Windows service and starts it,
-      6. opens the port in the Windows firewall,
-      7. checks that the app answers.
+      6. checks that the app answers.
+
+    It does not touch the Windows firewall: open the port (TCP 8501 inbound)
+    yourself, as your network rules require.
 
     To update: copy the new version's files over the app folder and run this
     script again.
@@ -174,17 +176,7 @@ if ($SparrowParallel -gt 0) {
 Run $nssm @("start", $ServiceName)
 Ok "service started (logs in $logs\app.log)"
 
-# --- 6. Firewall -------------------------------------------------------------
-Step "Opening port $Port in the firewall"
-$ruleName = "Stremet price tool ($Port)"
-if (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue) {
-    Ok "rule already there"
-} else {
-    New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow | Out-Null
-    Ok "rule added"
-}
-
-# --- 7. Does it answer? ------------------------------------------------------
+# --- 6. Does it answer? ------------------------------------------------------
 Step "Waiting for the app to answer"
 $up = $false
 for ($i = 0; $i -lt 30 -and -not $up; $i++) {
@@ -198,4 +190,5 @@ if (-not $up) { Fail "the app did not answer on port $Port within a minute. See 
 
 Write-Host ""
 Write-Host "Done. Open http://$($env:COMPUTERNAME):$Port in a browser." -ForegroundColor Green
+Write-Host "Other computers reach it only once inbound TCP $Port is allowed in the firewall (not done by this script)."
 Write-Host "To update later: copy the new files over $InstallDir and run this script again."
