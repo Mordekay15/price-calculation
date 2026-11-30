@@ -231,7 +231,6 @@ def _render_status(screen: str, nest: NestState, priced: bool) -> None:
             what[reason] = what.get(reason, 0) + 1
         if what:
             flow.caption("Kesken: " + " · ".join(f"{r} ({n})" for r, n in what.items()))
-    st.html('<div class="stremet-split"></div>')    # the menu above, the work below
 
 
 def _render_part_cards(parts, materials: list[str], lookup: dict,
