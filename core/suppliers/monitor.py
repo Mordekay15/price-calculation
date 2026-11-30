@@ -138,14 +138,16 @@ def _thickness_label(raw: str) -> str:
 def material_label(grade: str, rest: str, code: str) -> str:
     """The app's material name for a Monitor sheet: spaces tidied, the two
     spellings of an aluminium grade made one, the family word added when the
-    name lacks it (density and the laser table read it)."""
+    name lacks it, and moved to the front when Monitor puts it elsewhere
+    (density and the laser table read it)."""
     words = " ".join(re.sub(r",(\s|$)", r" ", f"{grade} {rest}").split())
     words = re.sub(r"\bEN[\s-]?AW[\s-]?(\d{4})", r"EN AW-\1", words, flags=re.I)
     words = re.sub(r"(\d)(MA[CE])\b", r"\1 \2", words)          # Z275MAC -> Z275 MAC
     words = re.sub(r"\s*\+\s*", " + ", words).strip(" +")
     prefix = _FAMILY_PREFIX.get(code)
-    if prefix and not re.search(rf"\b{prefix}\b", words, flags=re.I):
-        words = f"{prefix} {words}"
+    if prefix:                                   # first, even when Monitor puts it last
+        rest_words = re.sub(rf"\s*\b{prefix}\b\s*", " ", words, flags=re.I).strip()
+        words = f"{prefix} {rest_words}"
     return words
 
 

@@ -65,7 +65,8 @@ def test_semicolon_cp1252_export():
     ("DX51D+Z275MAC", "", "1000", "DX51D + Z275 MAC"),
     ("EN-AW 5754", " kyynellevy", "7000", "Alumiini EN AW-5754 kyynellevy"),
     ("EN-AW AlMg4,5MN0,7", "", "7000", "Alumiini EN-AW AlMg4,5MN0,7"),
-    ("EN 1.4835 TULENKESTÄVÄ RST", "", "4000", "EN 1.4835 TULENKESTÄVÄ RST"),
+    ("EN 1.4835 TULENKESTÄVÄ RST", "", "4000", "RST EN 1.4835 TULENKESTÄVÄ"),
+    ("KROMI 1.4016 2R", "", "4000", "RST KROMI 1.4016 2R"),
     ("AZ, DX51D+AZ150NAC", "", "1000", "AZ DX51D + AZ150NAC"),
 ])
 def test_material_label(grade, rest, code, label):
