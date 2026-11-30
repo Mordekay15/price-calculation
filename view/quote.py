@@ -30,6 +30,7 @@ from core.quote import (
 from core.sheet_cost import piece_costs
 from view import brand
 from view.ui import is_headless, st
+from core.work import weld_eur
 from view.work import current_rates
 
 _SIZES_KEY = "quote_batch_sizes"
@@ -82,8 +83,8 @@ def render_header(clear_all=None) -> None:
             with row.popover("Tyhjennä kaikki", type="primary"):
                 st.button("Kyllä, tyhjennä", key="ui_clear_all", type="primary",
                           on_click=clear_all, width="stretch",
-                          help="Poistaa tiedostot ja osat. Hinnastot ja "
-                               "työn hinnat sivupalkissa jäävät.")
+                          help="Poistaa tiedostot ja osat. Hinnastot sivupalkissa "
+                               "jäävät.")
 
 
 def render_totals(totals: Totals) -> None:
@@ -166,7 +167,7 @@ def render_batch_prices(products: list[Product], prices: dict[str, float],
                        in_assembly.get(pc.product.id,
                                        max(int(pc.product.qty), 1) if per_card() else 1))
              for pc in costs]
-    rates = current_rates()
+    rates = current_rates(key)
     by_part = batch_prices(parts, group_sheets, sizes, rates)
 
     def name(pc) -> str:
@@ -183,7 +184,7 @@ def render_batch_prices(products: list[Product], prices: dict[str, float],
                               for pc in costs if pc.product.id not in in_assembly]
     priced: list[tuple[Assembly, dict, tuple]] = []     # for the breakdown
     units = {pid: [p.unit for p in by_part[pid]] for pid in by_part}
-    tree = tree_prices(assemblies, units, sizes, rates)
+    tree = tree_prices(assemblies, units, sizes)
     asm_names = {a.id: a.name for a in assemblies}
     for a in assemblies:
         priced.append((a, units, tree[a.id]))
@@ -414,8 +415,8 @@ def _render_breakdown(costs, names: dict[str, str], by_part: dict[str, list],
                  f"({w.setup_min:g} min / {p.qty} + {w.fit_min:g} min) / 60 × {w.eur_per_h:g} €/h",
                  _eur(fit_eur(w, p.qty))),
                 ("4. Hitsaus",
-                 f"{w.weld_m:g} m / {rates.weld_m_per_h:g} m/h × {rates.weld_eur_per_h:g} €/h",
-                 _eur(rates.weld_eur(w.weld_m))),
+                 f"{w.weld_m:g} m / {w.weld_m_per_h:g} m/h × {w.weld_eur_per_h:g} €/h",
+                 _eur(weld_eur(w.weld_m, w.weld_m_per_h, w.weld_eur_per_h))),
                 ("5. Muut", "per kokoonpano", _eur(w.other_eur)),
                 ("6. Kokoonpanon kpl-hinta", "1 + 2 + 3 + 4 + 5", _eur(p.unit)),
                 ("7. Yhteensä", f"{_eur(p.unit)} × {p.qty} kok.", _eur(p.total)),

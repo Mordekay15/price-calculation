@@ -214,12 +214,13 @@ def current(card_of: dict[str, str]) -> list[Assembly]:
 
 _WORK_LABELS = {
     "fit_min": ("Kokoonpanotyö (min/kok.)", 1.0, "Osien kokoaminen yhdeksi kokoonpanoksi."),
-    "weld_m": ("Hitsaus (m/kok.)", 0.1, "Osien hitsaus yhteen. Hinnoitellaan sivupalkin "
-                "hitsaushinnalla."),
     "setup_min": ("Asetus (min/erä)", 5.0, "Kokoamisen asetus kerran erää kohden, jaetaan erän "
                   "kokoonpanoille. Osien omat asetukset (laser, särmäys) ovat korteilla."),
     "eur_per_h": ("Työ (€/h)", 5.0, "Kokoonpanotyön ja asetuksen tuntihinta."),
     "other_eur": ("Muut (€/kok.)", 0.5, "Esim. pakkaus tai koko kokoonpanon maalaus."),
+    "weld_m": ("Hitsaus (m/kok.)", 0.1, "Osien hitsaus yhteen."),
+    "weld_m_per_h": ("Hitsausnopeus (m/h)", 0.1, "Montako metriä hitsataan tunnissa."),
+    "weld_eur_per_h": ("Hitsaus (€/h)", 5.0, "Hitsauksen tuntihinta."),
 }
 
 
@@ -302,7 +303,8 @@ def _render_work(aid: str, a: Assembly) -> None:
     st.markdown("Ostetut osat", help=bought.HELP + " Kpl on kokoonpanoa kohden.")
     a.bought = bought.editor(a.bought, _widget(aid), "Kpl / kokoonpano")
 
-    cols = st.columns(len(_WORK_LABELS))
+    # Four to a row: the fitting work, then the welding.
+    cols = [c for _ in range(0, len(_WORK_LABELS), 4) for c in st.columns(4)]
     work = {}
     for col, (f, (label, step, help_)) in zip(cols, _WORK_LABELS.items()):
         work[f] = col.number_input(label, min_value=0.0, step=step, help=help_,

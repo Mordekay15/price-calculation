@@ -64,7 +64,7 @@ from view.dxf_nesting import (
 from view.quote import BATCHES_KEY, current_sizes, per_card
 from view.ui import headless, is_headless, keep, st
 from view.undo import render_undo, undoable
-from view.work import RATE_KEYS, auto_input, render_work_inputs
+from view.work import auto_input, render_work_inputs
 
 BOM, NESTING, PRICING = "1 · Osat ja tiedostot", "2 · Nestaus", "3 · Hinnoittelu"
 SCREENS = (BOM, NESTING, PRICING)
@@ -147,7 +147,7 @@ def _render_next(screen: str) -> None:
                    on_click=_go, args=(SCREENS[at + 1],), width="stretch")
 
 
-# Kept by "Tyhjennä kaikki": the sidebar (price lists, copper, work rates),
+# Kept by "Tyhjennä kaikki": the sidebar (price lists, copper),
 # the open menu, the Eräkoot switch, and the drop area's counter (its old files must not return).
 _KEPT = ("upload_", "copper_", "manual_route", "menu", "dxf_inbox", BATCHES_KEY)
 
@@ -156,9 +156,8 @@ def clear_all() -> None:
     """Everything of the quote at once: the files, the cards, the nesting, the
     batch sizes and the calculator (and any "Kumoa" still offered)."""
     ss = st.session_state
-    keep = set(RATE_KEYS)
     for key in [k for k in ss.keys() if isinstance(k, str)]:
-        if key not in keep and not key.startswith(_KEPT):
+        if not key.startswith(_KEPT):
             del ss[key]
     ss["dxf_inbox"] = ss.get("dxf_inbox", 0) + 1      # a fresh, empty drop area
     ss[MENU] = BOM

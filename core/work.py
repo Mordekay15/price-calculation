@@ -94,18 +94,18 @@ def laser_speed(material: str | None, thickness_mm: float | None) -> LaserSpeed 
 
 @dataclass(frozen=True)
 class WorkRates:
-    """The shop's rates, set in the sidebar."""
+    """What is priced over more than one card: the cutting minimum per sheet
+    (set with the nesting settings) and the default setup by work phases.
+    Every other rate is on the card (``WorkInputs``)."""
 
-    eur_per_hit: float = 0.008            # levari, one hit
     min_cut_eur_per_sheet: float = 7.0    # cutting, at least this per sheet
-    weld_m_per_h: float = 1.5
-    weld_eur_per_h: float = 60.0
     # Setup per batch by the number of work phases: 1, 2, 3 or more.
     setup_eur: tuple[float, float, float] = (40.0, 60.0, 80.0)
 
-    def weld_eur(self, metres: float) -> float:
-        """Welding ``metres`` at the shop's speed and hourly rate."""
-        return metres / self.weld_m_per_h * self.weld_eur_per_h if self.weld_m_per_h else 0.0
+
+def weld_eur(metres: float, m_per_h: float, eur_per_h: float) -> float:
+    """Welding ``metres`` at ``m_per_h`` and ``eur_per_h``."""
+    return metres / m_per_h * eur_per_h if m_per_h else 0.0
 
 
 @dataclass(frozen=True)
@@ -118,6 +118,7 @@ class WorkInputs:
     cut_length_m: float = 0.0
     laser: LaserSpeed | None = None       # None: no speed known, laser unpriced
     hits: int = 0
+    eur_per_hit: float = 0.008            # levari, one hit
     bends: int = 0
     eur_per_bend: float = 0.20
     threads: int = 0
@@ -129,6 +130,8 @@ class WorkInputs:
     # ``fasteners`` is only their count. None: the count × the two prices.
     bought: tuple[BoughtPart, ...] | None = None
     weld_m: float = 0.0
+    weld_m_per_h: float = 1.5
+    weld_eur_per_h: float = 60.0
     subcontract_eur: float = 0.0          # per piece
     setup_eur: float | None = None
 
@@ -210,7 +213,7 @@ def work_cost(inp: WorkInputs, qty: int, rates: WorkRates) -> WorkCost:
         bending=inp.bends * inp.eur_per_bend,
         threads=inp.threads * inp.eur_per_thread,
         fasteners=bought_eur(inp),
-        welding=rates.weld_eur(inp.weld_m),
+        welding=weld_eur(inp.weld_m, inp.weld_m_per_h, inp.weld_eur_per_h),
         subcontract=inp.subcontract_eur,
         setup=setup,
         cut_seconds=inp.cut_length_m * laser.s_per_m if laser else 0.0,
@@ -244,7 +247,7 @@ def cutting_eur(inp: WorkInputs, method: str, rates: WorkRates) -> float | None:
     """One piece's cutting by ``method``, None when it can't be priced that
     way: laser needs a speed and a length, the turret punch a number of hits."""
     if method == PUNCH:
-        return inp.hits * rates.eur_per_hit if inp.hits else None
+        return inp.hits * inp.eur_per_hit if inp.hits else None
     if inp.laser is None or not inp.cut_length_m:
         return None
     return inp.cut_length_m * inp.laser.s_per_m * inp.laser.eur_per_s

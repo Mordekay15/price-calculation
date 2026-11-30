@@ -67,7 +67,7 @@ def render(data: dict):
         prices, _, _, sheets, totals = render_groups(groups, render_one)
     render_pieces_summary(products, prices,
                           weight_label="Kappaleiden yhteispaino (kg)", lead="#",
-                          work=work_costs(products, groups, sheets))
+                          work=work_costs(products, groups, sheets, "calc"))
     return render_batch_prices(products, prices, groups, sheets, totals, lead="#", key="calc",
                                margin_pct=margin_pct)
 
