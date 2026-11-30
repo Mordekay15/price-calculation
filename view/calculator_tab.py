@@ -11,6 +11,7 @@ from core.model import Product
 from core.pricing import build_lookup, parse_thickness_mm
 from core.rect_nesting import rect_options
 from core.sheet_cost import EdgeGaps, group_products, price_by_size, reprice
+from core.suppliers import monitor_stock
 from core.work import rect_cut_length_m
 from view.common import (
     materials_with_copper,
@@ -44,6 +45,7 @@ def render(data: dict):
             lookup, material, thickness, thickness_mm,
             [replace(p, work=None) for p in prods],   # the work doesn't nest
             (gaps.top, gaps.bottom, gaps.left, gaps.right), sheet.rankavali_mm,
+            tuple(sorted(monitor_stock(material, thickness).items())),
         )
         if result is not None:
             # The margin only prices the plans: applied here, so changing it
@@ -73,12 +75,14 @@ def render(data: dict):
 
 
 @st.cache_data(max_entries=64, show_spinner="Etsitään vähiten levyjä käyttävää suunnitelmaa…")
-def _options(lookup, material, thickness, thickness_mm, prods, edges, rankavali_mm):
-    """``rect_options`` without the margin, kept until a part or setting
-    changes: the fewest-sheets search can take a few seconds on a large
-    order. The caller applies the margin (``reprice``)."""
+def _options(lookup, material, thickness, thickness_mm, prods, edges, rankavali_mm, stock=()):
+    """``rect_options`` without the margin, kept until a part, setting or the
+    stock (``(size, sheets)`` pairs) changes: the fewest-sheets search can
+    take a few seconds on a large order. The caller applies the margin
+    (``reprice``)."""
     return rect_options(lookup, material, thickness, thickness_mm, prods,
-                        edges=EdgeGaps(*edges), rankavali_mm=rankavali_mm)
+                        edges=EdgeGaps(*edges), rankavali_mm=rankavali_mm,
+                        stock=dict(stock) or None)
 
 
 # ── Product cards ─────────────────────────────────────────────────────────────

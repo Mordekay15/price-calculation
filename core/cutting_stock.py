@@ -95,7 +95,8 @@ def candidate_sheets(quantities: list[int], sizes: list[tuple[float, float]],
 
 def best_plan(quantities: list[int], pools: list[tuple], *,
               areas: list[float] | None = None, good_fill: float = GOOD_FILL,
-              max_extra: float = KEEP_MAX_EXTRA) -> list[tuple[int, int, Pattern, object]] | None:
+              max_extra: float = KEEP_MAX_EXTRA,
+              limits: list[int | None] | None = None) -> list[tuple[int, int, Pattern, object]] | None:
     """The cheapest plan over one or more sheet sizes, then the fewest
     programs: ``[(size_index, repeats, counts, layout)]``. ``pools`` holds
     each size's ``(price of one sheet, candidate_sheets(...), sheet area)``;
@@ -103,11 +104,15 @@ def best_plan(quantities: list[int], pools: list[tuple], *,
 
     With the parts' real ``areas``, well-filled sheets that use up their parts
     are kept first, fullest first, each while the plan costs at most
-    ``max_extra`` more than the cheapest (see ``GOOD_FILL``)."""
+    ``max_extra`` more than the cheapest (see ``GOOD_FILL``).
+
+    ``limits``, per size, caps the sheets the plan may take of it (the
+    sheets in stock; None: no cap). The parts a size can't take then go
+    on the others; None when the stock of all sizes can't cover the order."""
     if not have_solver():
         return None
     q = [int(x) for x in quantities]
-    cheapest = _plan_rest(q, pools, [])
+    cheapest = _plan_rest(q, pools, [], limits)
     if cheapest is None or not areas:
         return None if cheapest is None else cheapest[1]
     best, kept = cheapest, []
@@ -115,19 +120,24 @@ def best_plan(quantities: list[int], pools: list[tuple], *,
         taken = {i for _, _, p, _ in kept for i, c in enumerate(p) if c}
         if taken & {i for i, c in enumerate(entry[2]) if c}:
             continue
-        trial = _plan_rest(q, pools, kept + [entry])
+        trial = _plan_rest(q, pools, kept + [entry], limits)
         if trial is not None and trial[0] <= cheapest[0] * (1 + max_extra) + _EPS:
             best, kept = trial, kept + [entry]
     return best[1]
 
 
-def _plan_rest(q, pools, kept):
+def _plan_rest(q, pools, kept, limits=None):
     """``(price, plan)``: the ``kept`` entries, and the cheapest plan for the
     parts not on them from the candidates without those parts; None if the
-    candidates can't cover them."""
+    candidates (or the ``limits`` left after ``kept``) can't cover them."""
     rest = list(q)
-    for _, r, p, _ in kept:
+    left = list(limits) if limits else [None] * len(pools)
+    for t, r, p, _ in kept:
         rest = [n - r * c for n, c in zip(rest, p)]
+        if left[t] is not None:
+            left[t] -= r
+            if left[t] < 0:
+                return None
     price = sum(r * pools[t][0] for t, r, _, _ in kept)
     if not any(rest):
         return price, list(kept)
@@ -136,13 +146,21 @@ def _plan_rest(q, pools, kept):
                 for p in _maximal([p for p in pool if not any(p[i] for i in taken)], rest)]
     if not patterns:
         return None
-    plan = _ilp(rest, [p for _, p in patterns], [pools[t][0] for t, _ in patterns])
+    plan = _ilp(rest, [p for _, p in patterns], [pools[t][0] for t, _ in patterns],
+                caps=_caps([t for t, _ in patterns], left))
     if plan is None:
         return None
     entries = [(r, counts, (patterns[k][0], pools[patterns[k][0]][1][patterns[k][1]]))
                for k, r, counts in plan]
     trimmed = [(t, r, p, layout) for r, p, (t, layout) in _trim(rest, entries)]
     return price + sum(r * pools[t][0] for t, r, _, _ in trimmed), list(kept) + trimmed
+
+
+def _caps(sizes: list[int], left: list[int | None]) -> list[tuple[list[int], int]]:
+    """``[(pattern indices of one size, sheets of it allowed)]`` for each
+    capped size."""
+    return [([k for k, s in enumerate(sizes) if s == t], cap)
+            for t, cap in enumerate(left) if cap is not None and t in sizes]
 
 
 def _maximal(patterns: list[Pattern], q: list[int]) -> list[Pattern]:
@@ -338,10 +356,11 @@ def _duals(q, patterns):
     return None if res is None else [-d for d in res.ineqlin.marginals]
 
 
-def _ilp(q, patterns, prices=None) -> list[tuple[int, int, Pattern]] | None:
+def _ilp(q, patterns, prices=None, caps=()) -> list[tuple[int, int, Pattern]] | None:
     """``[(pattern index, repeats, counts)]`` making exactly ``q``: the lowest
     price (each pattern's sheet ``prices``, all 1 when not given: the fewest
-    sheets), then the fewest programs.
+    sheets), then the fewest programs. ``caps`` (``_caps``) limit the sheets
+    of a group of patterns (one size's: its stock).
 
     Two steps. First the price alone, with surplus pieces allowed (an easy
     integer program, solved to the optimum; leaving pieces off a sheet costs
@@ -356,7 +375,12 @@ def _ilp(q, patterns, prices=None) -> list[tuple[int, int, Pattern]] | None:
     upper = float(sum(q))
     a = _matrix(q, patterns)
     price = np.array(prices if prices is not None else [1.0] * m, dtype=float)
-    cheapest = milp(price, constraints=[LinearConstraint(a, lb=np.array(q, dtype=float))],
+    first = [LinearConstraint(a, lb=np.array(q, dtype=float))]
+    for ks, cap in caps:
+        v = np.zeros(m)
+        v[ks] = 1.0
+        first.append(LinearConstraint(v.reshape(1, -1), ub=float(cap)))
+    cheapest = milp(price, constraints=first,
                     integrality=np.ones(m), bounds=Bounds(0, upper),
                     options={"time_limit": _ILP_SECONDS})
     if cheapest.x is None:
@@ -385,6 +409,8 @@ def _ilp(q, patterns, prices=None) -> list[tuple[int, int, Pattern]] | None:
         row([(k, 1.0), (m + k, -upper)], ub=0)              # x only when used
         for i in range(n):              # pieces off only that copy's own
             row([(r_ix(k, i), 1.0), (2 * m + k, -a[i, k])], ub=0)
+    for ks, cap in caps:                # a size's sheets within its stock
+        row([(k, 1.0) for k in ks] + [(2 * m + k, 1.0) for k in ks], ub=float(cap))
     at_price = cheapest.fun + 1e-6 * max(1.0, abs(cheapest.fun))
     row([(k, price[k]) for k in range(m)] + [(2 * m + k, price[k]) for k in range(m)],
         ub=at_price)
@@ -453,11 +479,12 @@ class MixedSizes:
              sheet_area: float | None = None) -> None:
         self._sizes.append((pool, to_packing, sheet_area))
 
-    def plan(self, sheet_eur: list[float]):
+    def plan(self, sheet_eur: list[float], limits: list[int | None] | None = None):
         """``[(size index, Packing, part area)]``, or None when the cheapest
-        plan uses one size only (that size's own rows already show it)."""
+        plan uses one size only (that size's own rows already show it).
+        ``limits``: the sheets in stock per size (see ``best_plan``)."""
         pools = [(eur, pool, area) for eur, (pool, _, area) in zip(sheet_eur, self._sizes)]
-        plan = best_plan(self.quantities, pools, areas=self.areas)
+        plan = best_plan(self.quantities, pools, areas=self.areas, limits=limits)
         used = sorted({t for t, *_ in plan or []})
         if len(used) < 2:
             return None

@@ -222,7 +222,8 @@ def _table_rows(options: list[SheetOption], n_pieces: int, cheapest_idx: int | N
                 "Levyn kg":          round(o.sheet_kg, 2),
                 "Yhteensä €":        round(o.total_eur, 2),
                 "€/kpl":             round(o.total_eur / n_pieces, 2),
-                "Paras":             "◀ edullisin" if i == cheapest_idx else "",
+                "Paras":             ("◀ edullisin" if i == cheapest_idx else
+                                      "varasto ei riitä" if o.short else ""),
             })
         rows.append(row)
     return rows

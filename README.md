@@ -539,6 +539,10 @@ For each group of parts that share a material and thickness,
 3. Charge the sheets: sheets × one sheet's price × (1 + margin). A Monitor
    sheet's price is Monitor's own; a supplier PDF's is its price per tonne ×
    the sheet's weight (prices are stored per tonne so both share one lookup).
+   For a Monitor material, a size can't use more sheets than Monitor has in
+   stock (**Varastossa (kpl)**): a plan that would is marked *varasto ei
+   riitä* and passed over, and the plan cut from several sizes takes the
+   missing sheets from the other sizes of the same material and thickness.
    The last sheet is charged only in part: the packers fill it from one end,
    and the share of its length the parts reach is rounded up to the next
    25 % (**Viimeinen levy** in the table). The rest is a remnant that goes
