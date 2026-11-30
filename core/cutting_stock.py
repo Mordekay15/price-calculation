@@ -41,10 +41,13 @@ caps those checks, so the run time stays bounded on large orders.
 
 from __future__ import annotations
 
+import logging
 import random
 import time
 
 Pattern = tuple[int, ...]
+
+_log = logging.getLogger(__name__)
 
 _EPS = 1e-6
 _RANDOM_ORDERS = 8      # random fill orders per pricing round
@@ -95,14 +98,13 @@ def candidate_sheets(quantities: list[int], sizes: list[tuple[float, float]],
     return dict(search.pool)
 
 
-def best_plan(quantities: list[int], pools: list[tuple], *,
-              areas: list[float] | None = None, good_fill: float = GOOD_FILL,
-              max_extra: float = KEEP_MAX_EXTRA,
-              limits: list[int | None] | None = None) -> list[tuple[int, int, Pattern, object]] | None:
+def best_plan(quantities: list[int], pools: list[tuple], **kwargs
+              ) -> list[tuple[int, int, Pattern, object]] | None:
     """The cheapest plan over one or more sheet sizes, then the fewest
     programs: ``[(size_index, repeats, counts, layout)]``. ``pools`` holds
     each size's ``(price of one sheet, candidate_sheets(...), sheet area)``;
-    None when the candidates can't cover the order or there is no solver.
+    None when the candidates can't cover the order, there is no solver, or
+    the plan ran out of time.
 
     With the parts' real ``areas``, well-filled sheets that use up their parts
     are kept first, fullest first, each while the plan costs at most
@@ -110,9 +112,69 @@ def best_plan(quantities: list[int], pools: list[tuple], *,
 
     ``limits``, per size, caps the sheets the plan may take of it (the
     sheets in stock; None: no cap). The parts a size can't take then go
-    on the others; None when the stock of all sizes can't cover the order."""
+    on the others; None when the stock of all sizes can't cover the order.
+
+    The integer programs run in a process of their own, stopped after
+    ``_PLAN_SECONDS`` (plus its start-up): a solver that overruns its time
+    limit, or holds Python's lock while it works, can't stall the app."""
     if not have_solver():
         return None
+    if not _IN_PROCESS:
+        return _best_plan(quantities, pools, **kwargs)
+    # Only the patterns travel to the process; the layouts stay here.
+    keys = [(price, None if pool is None else {p: p for p in pool}, *rest)
+            for price, pool, *rest in pools]
+    plan = _in_process(_best_plan, (quantities, keys), kwargs,
+                       _PLAN_SECONDS + _START_SECONDS)
+    if plan is None:
+        return None
+    return [(t, r, p, pools[t][1][key]) for t, r, p, key in plan]
+
+
+# Set False to plan in this process (``best_plan``); tests may.
+_IN_PROCESS = True
+_START_SECONDS = 20     # a fresh process imports numpy and scipy before it plans
+
+
+def _in_process(fn, args: tuple, kwargs: dict, timeout: float):
+    """``fn(*args, **kwargs)`` in a fresh Python process (``core.plan_worker``),
+    None if it fails or isn't done within ``timeout`` seconds (then it is
+    stopped). A plain subprocess, not ``multiprocessing``: under Streamlit
+    the app script is ``__main__``, and a spawned process would run it again."""
+    import pickle
+    import subprocess
+    import sys
+    from pathlib import Path
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)     # no console on Windows
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "core.plan_worker"],
+            input=pickle.dumps((fn, args, kwargs)), capture_output=True,
+            timeout=timeout, cwd=Path(__file__).resolve().parent.parent,
+            creationflags=flags, check=False)
+    except subprocess.TimeoutExpired:
+        _log.warning("Plan not done in %.0f s: stopped", timeout)
+        return None
+    except OSError as exc:              # no processes here: plan in this one
+        _log.warning("Plan process didn't start (%s): planning here", exc)
+        return fn(*args, **kwargs)
+    try:
+        ok, value = pickle.loads(proc.stdout)
+    except Exception:                   # noqa: BLE001 — it died before answering
+        _log.warning("Plan process ended without an answer (exit code %s): %s",
+                     proc.returncode, proc.stderr.decode(errors="replace")[-500:])
+        return None
+    if not ok:
+        _log.warning("Plan failed: %s", value)
+        return None
+    return value
+
+
+def _best_plan(quantities: list[int], pools: list[tuple], *,
+               areas: list[float] | None = None, good_fill: float = GOOD_FILL,
+               max_extra: float = KEEP_MAX_EXTRA,
+               limits: list[int | None] | None = None) -> list[tuple[int, int, Pattern, object]] | None:
+    """``best_plan`` in this process."""
     q = [int(x) for x in quantities]
     # Each integer program may take up to _ILP_SECONDS; a big order can try
     # dozens of kept programs, so the whole plan gets one deadline.
