@@ -371,7 +371,7 @@ Two environment variables override it:
 
 | Variable | Default | What it sets |
 |---|---|---|
-| `SPARROW_PARALLEL` | cores ÷ 2 | Sparrow runs at once, for the whole app |
+| `SPARROW_PARALLEL` | cores ÷ 2 (3 on the Windows server, set by `deploy/setup-server.ps1`) | Sparrow runs at once, for the whole app |
 | `SPARROW_THREADS` | Sparrow's own (3) | `--workers` of every run |
 
 The DXF tab remembers every successful run for the session: the same question
@@ -406,6 +406,57 @@ utilisation, the fewest-sheets plan, the DXF reader rules (on drawings generated
 Sparrow fixed-sheet search (with a small fake solver), the program plans of both
 packers, the supplier store, and a smoke test of the whole page. `tests/test_sparrow.py::test_real_sparrow_binary`
 also runs the real Sparrow executable and is skipped when it is not installed.
+
+## Run on a Windows server
+
+`deploy/setup-server.ps1` installs the app as a Windows service (NSSM) from
+the app folder copied to the server; the server needs no Git or GitHub
+access. First install these by hand, in PowerShell as administrator:
+
+```powershell
+winget install Python.Python.3.12
+winget install Microsoft.VCRedist.2015+.x64
+winget install NSSM.NSSM                 # or download it from https://nssm.cc
+```
+
+and, for DWG files, ODA File Converter from the Open Design Alliance site
+(default install folder). Sparrow and LibreDWG come with the code in `bin/`.
+
+Copy the app folder to the server, e.g. to `C:\stremet\price-calculation`
+(a ZIP of the repo is fine; leave out `.venv`, the script makes its own). Then
+open a **new** PowerShell window as administrator (so the new programs are on
+the `PATH`) and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\stremet\price-calculation\deploy\setup-server.ps1
+```
+
+It checks the programs above, unblocks the copied files (Windows marks files
+from a ZIP), makes `.venv` and installs `requirements.txt` (the server needs
+internet access to pypi.org for this), checks that Sparrow runs, installs and
+starts the `StremetPrice` service (starts with Windows, restarts after a
+crash, logs in `logs\app.log`) and waits until the app answers.
+
+The script does not change the firewall. Allow inbound TCP 8501 on the server
+yourself (Windows Defender Firewall, or ask IT); then people open
+`http://<server>:8501`.
+
+To update, copy the new version's files over the app folder and run the
+same script again: it updates the packages and restarts the service.
+
+**Sparrow runs at once.** The script sets the service to run **3** Sparrow
+nestings at once by default (for the server's 4 cores; see *Sparrow
+executable*). To change it, pass `-SparrowParallel` and run the script again,
+e.g. 2 for a 2- or 3-core server, or 0 to let the app use half the cores:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\stremet\price-calculation\deploy\setup-server.ps1 -SparrowParallel 2
+```
+
+Other options: `-InstallDir` (default: the folder the script is in, above
+`deploy\`), `-Port` (default 8501) and `-ServiceName` (default
+`StremetPrice`). Stop or start the app with
+`nssm stop StremetPrice` / `nssm start StremetPrice`.
 
 ## Deploy (Streamlit Community Cloud)
 
@@ -465,6 +516,7 @@ view/                   Streamlit UI
   sparrow_progress.py   progress bar while Sparrow runs
 
 bin/                    the Sparrow executables (see "Sparrow executable")
+deploy/setup-server.ps1 installs or updates the app on a Windows server (see "Run on a Windows server")
 tests/                  pytest suite (see "Tests" above)
 ```
 
