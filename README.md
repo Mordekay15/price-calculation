@@ -438,9 +438,8 @@ starts the `StremetPrice` service (starts with Windows, restarts after a
 crash, logs in `logs\app.log`), opens the port in the firewall and waits until
 the app answers. People then open `http://<server>:8501`.
 
-To update, copy the new version's files over the app folder, keeping the
-`price_data_*.json` files (the saved price lists), and run the same script
-again: it updates the packages and restarts the service.
+To update, copy the new version's files over the app folder and run the
+same script again: it updates the packages and restarts the service.
 
 **Sparrow runs at once.** The script sets the service to run **3** Sparrow
 nestings at once by default (for the server's 4 cores; see *Sparrow

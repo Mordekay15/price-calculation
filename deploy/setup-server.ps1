@@ -20,8 +20,8 @@
       6. opens the port in the Windows firewall,
       7. checks that the app answers.
 
-    To update: copy the new version's files over the app folder (keep the
-    price_data_*.json files, the saved price lists) and run this script again.
+    To update: copy the new version's files over the app folder and run this
+    script again.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File setup-server.ps1
@@ -198,4 +198,4 @@ if (-not $up) { Fail "the app did not answer on port $Port within a minute. See 
 
 Write-Host ""
 Write-Host "Done. Open http://$($env:COMPUTERNAME):$Port in a browser." -ForegroundColor Green
-Write-Host "To update later: copy the new files over $InstallDir (keep price_data_*.json) and run this script again."
+Write-Host "To update later: copy the new files over $InstallDir and run this script again."
