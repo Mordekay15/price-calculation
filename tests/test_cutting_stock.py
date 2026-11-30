@@ -83,6 +83,27 @@ def test_a_plan_out_of_time_keeps_the_cheapest_one(monkeypatch):
     assert sum(r for _, r, _, _ in plan) == 18
 
 
+def test_a_plan_that_overruns_is_stopped():
+    # A solver past its time limit must not hold the app: the process is
+    # stopped and there is no plan; one done in time gives its answer.
+    import time
+
+    from core.cutting_stock import _in_process
+    start = time.monotonic()
+    assert _in_process(time.sleep, (30,), {}, 2) is None
+    assert time.monotonic() - start < 15
+    assert _in_process(max, ([3, 7],), {}, 30) == 7
+
+
+def test_a_plan_in_its_own_process_is_the_same_plan(monkeypatch):
+    import core.cutting_stock as cs
+    pool = {(2, 0): "aa", (0, 2): "bb", (2, 2): "aabb", (1, 0): "a"}
+    args = ([4, 2], [(1.0, pool, 100.0)])
+    here = best_plan(*args, areas=[40, 10])
+    monkeypatch.setattr(cs, "_IN_PROCESS", True)
+    assert best_plan(*args, areas=[40, 10]) == here
+
+
 def test_only_full_sheets_without_leftovers_are_kept_first():
     # Parts of area 40 and 10 on a sheet of 100: "2 a" is 80 % full, "2 a + 2 b"
     # 100 %, "2 b" 20 %.
