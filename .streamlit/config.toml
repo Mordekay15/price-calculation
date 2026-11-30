@@ -4,6 +4,18 @@
 # duplicated default.
 disableWidgetStateDuplicationWarning = true
 
+[server]
+# An RFQ ZIP can be over 300 MB.
+maxUploadSize = 500
+headless = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+# Hide the developer menu from the people using the app.
+toolbarMode = "viewer"
+
 # Stremet company look (colours and font from stremet.fi): the logo blue
 # for buttons, tabs and links, Libre Franklin text, light blue-grey sidebar.
 [theme]

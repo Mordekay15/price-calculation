@@ -208,17 +208,11 @@ class SparrowResult:
 
 
 def available_cpus() -> int:
-    """The cores this process may use, a container's CPU limit included."""
+    """The cores this process may use."""
     try:
         n = len(os.sched_getaffinity(0))
     except AttributeError:          # not on Linux
         n = os.cpu_count() or 1
-    try:                            # cgroup v2 limit, e.g. Docker's --cpus
-        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
-        if quota != "max":
-            n = min(n, max(1, int(quota) // int(period)))
-    except (OSError, ValueError):
-        pass
     return max(1, n)
 
 
