@@ -443,8 +443,8 @@ To update, copy the new version's files over the app folder, keeping the
 again: it updates the packages and restarts the service.
 
 Options: `-InstallDir` (default: the folder the script is in, above
-`deploy\`), `-Port`, `-ServiceName`, and `-SparrowParallel 3` for three
-Sparrow runs at once (default: half the cores). Stop or start the app with
+`deploy\`), `-Port`, `-ServiceName`, and `-SparrowParallel` (Sparrow runs at
+once, default 3 for the server's 4 cores; `0` picks half the cores). Stop or start the app with
 `nssm stop StremetPrice` / `nssm start StremetPrice`.
 
 ## Deploy (Streamlit Community Cloud)

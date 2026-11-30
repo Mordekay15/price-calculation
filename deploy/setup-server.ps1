@@ -35,8 +35,8 @@ param(
     # The port people open in the browser: http://<server>:<Port>
     [int]$Port = 8501,
     [string]$ServiceName = "StremetPrice",
-    # Sparrow runs at once. 0 = half of the server's cores.
-    [int]$SparrowParallel = 0
+    # Sparrow runs at once: 3 for the server's 4 cores. 0 = half of the cores.
+    [int]$SparrowParallel = 3
 )
 
 $ErrorActionPreference = "Stop"
