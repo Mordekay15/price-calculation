@@ -536,7 +536,9 @@ For each group of parts that share a material and thickness,
    programs is left out. A size the
    parts don't fit says which part is too big, e.g. *ITM-072558 (3059 mm) ei
    mahdu*.
-3. Charge the sheets: sheets × sheet weight × price per tonne × (1 + margin).
+3. Charge the sheets: sheets × one sheet's price × (1 + margin). A Monitor
+   sheet's price is Monitor's own; a supplier PDF's is its price per tonne ×
+   the sheet's weight (prices are stored per tonne so both share one lookup).
    The last sheet is charged only in part: the packers fill it from one end,
    and the share of its length the parts reach is rounded up to the next
    25 % (**Viimeinen levy** in the table). The rest is a remnant that goes

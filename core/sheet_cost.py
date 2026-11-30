@@ -95,6 +95,17 @@ class SheetOption:
         return self.sheet_weight_kg * self.sheets_charged
 
     @property
+    def base_sheet_eur(self) -> float:
+        """One sheet at its list price (a Monitor sheet price, or a price
+        list's €/tn × the sheet's weight)."""
+        return self.base_ppt * self.sheet_weight_kg / 1000
+
+    @property
+    def sheet_price_eur(self) -> float:
+        """One sheet with the margin: what each sheet bought is charged at."""
+        return self.adjusted_ppt * self.sheet_weight_kg / 1000
+
+    @property
     def sheets_charged(self) -> float:
         """Sheets paid for: the last one only in its ``last_share``."""
         if self.mix:
@@ -341,14 +352,17 @@ def sheet_eur(sw: int, sh: int, price_per_tonne: float, thickness_mm: float,
 
 def _price(option: SheetOption, base_ppt: float, margin_pct: float, thickness_mm: float,
            material: str, pieces_kg: float) -> SheetOption:
-    """``option`` (its sheets already counted) priced at ``base_ppt`` €/tn
-    plus the margin. Its ``bill_rate_ppt`` is the rate against the piece
-    weight, so the pieces summary adds up to the sheet total."""
+    """``option`` (its sheets already counted) priced per sheet: the sheets
+    charged × one sheet's price with the margin. Prices are stored per tonne
+    (``base_ppt``) so every price list shares one lookup; a sheet's price is
+    that × its weight, which for a Monitor sheet is Monitor's own price. Its
+    ``bill_rate_ppt`` spreads the total over the pieces by weight, so the
+    pieces summary adds up to the sheet total."""
     option.base_ppt = base_ppt
     option.adjusted_ppt = base_ppt * (1 + margin_pct / 100)
     if option.ok:
         option.sheet_weight_kg = weight_kg(option.sw * option.sh, thickness_mm, material)
-        option.total_eur = option.adjusted_ppt * (option.sheet_kg / 1000)
+        option.total_eur = option.sheet_price_eur * option.sheets_charged
         option.bill_rate_ppt = (option.adjusted_ppt * (option.sheet_kg / pieces_kg)
                                 if pieces_kg else option.adjusted_ppt)
     return option

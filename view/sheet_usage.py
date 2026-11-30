@@ -7,7 +7,7 @@ last row may cut the parts from several sizes (``SheetOption.mix``)."""
 
 import pandas as pd
 
-from core.pricing import COPPER_MATERIAL, density_for_material
+from core.pricing import COPPER_MATERIAL
 from core.sheet_cost import (
     GroupCost,
     SheetOption,
@@ -159,11 +159,11 @@ def _size_label(o: SheetOption) -> str:
 
 
 def _price_label(o: SheetOption) -> str:
-    """€/tn; a plan cut from sizes priced differently shows their average
-    over the sheet weight bought."""
-    if o.mix and len({m.adjusted_ppt for m in o.mix}) > 1:
-        return f"ka. {o.adjusted_ppt:,.2f}"
-    return f"{o.adjusted_ppt:,.2f}"
+    """One sheet's price with the margin; a plan cut from several sizes
+    shows each size's, in the order of ``_size_label``."""
+    if o.mix:
+        return " + ".join(f"{m.sheet_price_eur:,.2f}" for m in o.mix)
+    return f"{o.sheet_price_eur:,.2f}"
 
 
 def _table_rows(options: list[SheetOption], n_pieces: int, cheapest_idx: int | None) -> list[dict]:
@@ -172,7 +172,7 @@ def _table_rows(options: list[SheetOption], n_pieces: int, cheapest_idx: int | N
     for i, o in enumerate(options):
         row = {
             "Levykoko":          _size_label(o),
-            "Hinta (€/tn)":      _price_label(o),
+            "Levyn hinta (€)":   _price_label(o),
             # None, not "": a number column with a text cell can't be sent
             # to the browser as Arrow and Streamlit logs a traceback.
             "Tarvittavat levyt": None,
@@ -239,38 +239,26 @@ def _render_breakdown(
     n_pieces = result.n_pieces
     pieces_kg = result.pieces_kg
     cost_per_pc = round(o.total_eur / n_pieces, 2)
-    density_g_cm3 = density_for_material(material) * 1e6
     margin_factor = 1 + margin_pct / 100
+    charged = (f"{o.sheets_needed}" if o.last_share == 1 else
+               f"{o.sheets_needed - 1} + {o.last_share:.2f} viimeisestä")
 
     steps = [
-        ("1. Perushinta (hinnastosta)",
-         f"{material}, {thickness} mm",
-         f"{o.base_ppt:,.2f} €/tn"),
+        ("1. Levyn hinta (hinnastosta)",
+         f"{material}, {thickness} mm, {_size_label(o)}",
+         f"{o.base_sheet_eur:,.2f} €"),
         (f"2. Lisää kate (+{margin_pct:g}%)",
-         f"{o.base_ppt:,.2f} × {margin_factor:.4f}",
-         f"{o.adjusted_ppt:,.2f} €/tn"),
-        ("3. Materiaalin tiheys",
-         f"tiheys({material})",
-         f"{density_g_cm3:.2f} g/cm³"),
-        ("4. Yhden levyn paino",
-         f"{o.sw} × {o.sh} × {thickness_mm:g} mm × {density_g_cm3:.2f} g/cm³",
-         f"{o.sheet_weight_kg:,.2f} kg"),
-        ("5. Tarvittavat levyt (sijoittelusta)",
+         f"{o.base_sheet_eur:,.2f} × {margin_factor:.4f}",
+         f"{o.sheet_price_eur:,.2f} €"),
+        ("3. Tarvittavat levyt (sijoittelusta)",
          f"{n_pieces} kpl sijoitettu {_size_label(o)} levylle, "
          f"{o.programs} ohjelmalla",
          f"{o.sheets_needed}"),
-        ("6. Levyjen kokonaispaino",
-         f"{o.sheet_weight_kg:,.2f} × {o.sheets_needed}" if o.last_share == 1 else
-         f"{o.sheet_weight_kg:,.2f} × ({o.sheets_needed - 1} + {o.last_share:.2f} "
-         f"viimeisestä)",
-         f"{o.sheet_kg:,.2f} kg"),
-        ("7. Kappaleiden kokonaispaino",
-         "Σ (pinta-ala × p × tiheys × määrä)",
-         f"{pieces_kg:,.2f} kg"),
-        ("8. Kokonaiskustannus",
-         f"{o.adjusted_ppt:,.2f} €/tn × {o.sheet_kg:,.2f} kg / 1000",
+        ("4. Laskutettavat levyt", charged, f"{o.sheets_charged:g}"),
+        ("5. Kokonaiskustannus",
+         f"{o.sheet_price_eur:,.2f} € × {o.sheets_charged:g}",
          f"{o.total_eur:,.2f} €"),
-        ("9. Kustannus per kappale",
+        ("6. Kustannus per kappale",
          f"{o.total_eur:,.2f} € / {n_pieces} kpl",
          f"{cost_per_pc:,.2f} €/kpl"),
     ]
@@ -282,11 +270,8 @@ def _render_breakdown(
         )
         if pieces_kg:
             st.caption(
-                f"{o.sheet_kg:,.2f} kg levyä laskutetaan {pieces_kg:,.2f} kg "
-                f"todellisille kappaleille. Sivun lopun taulukko jakaa "
-                f"tämän takaisin kappaleille painon mukaan käyttäen efektiivistä "
-                f"hintaa {o.adjusted_ppt:,.2f} × ({o.sheet_kg:,.2f} / {pieces_kg:,.2f}) "
-                f"= **{o.bill_rate_ppt:,.2f} €/tn**."
+                f"Sivun lopun taulukko jakaa {o.total_eur:,.2f} € tuotteille "
+                f"niiden painon mukaan (kappaleet yhteensä {pieces_kg:,.2f} kg)."
             )
 
 
@@ -299,23 +284,20 @@ def _render_mixed_breakdown(material: str, thickness: str, margin_pct: float,
         "Levykoko": _size_label(m),
         "Levyjä": m.sheets_needed,
         "Ohjelmia": m.programs,
-        "Hinta (€/tn)": f"{m.base_ppt:,.2f} × {margin_factor:.4f} = {m.adjusted_ppt:,.2f}",
-        "Levyn kg": f"{m.sheet_weight_kg:,.2f}",
-        "Levyjen kg": f"{m.sheet_kg:,.2f}",
+        "Levyn hinta (€)": (f"{m.base_sheet_eur:,.2f} × {margin_factor:.4f} "
+                            f"= {m.sheet_price_eur:,.2f}"),
         "Yhteensä €": f"{m.total_eur:,.2f}",
     } for m in o.mix]
     rows.append({
         "Levykoko": "Yhteensä", "Levyjä": o.sheets_needed, "Ohjelmia": o.programs,
-        "Hinta (€/tn)": "", "Levyn kg": "", "Levyjen kg": f"{o.sheet_kg:,.2f}",
-        "Yhteensä €": f"{o.total_eur:,.2f}",
+        "Levyn hinta (€)": "", "Yhteensä €": f"{o.total_eur:,.2f}",
     })
     with st.expander("Näytä laskennan erittely"):
         st.caption(f"{material}, {thickness} mm — osat leikataan usealta levykoolta.")
         st.dataframe(rows, width="stretch", hide_index=True)
         if result.pieces_kg:
             st.caption(
-                f"{o.sheet_kg:,.2f} kg levyä laskutetaan {result.pieces_kg:,.2f} kg "
-                f"todellisille kappaleille: {o.total_eur:,.2f} € / {result.pieces_kg:,.2f} kg "
-                f"= **{o.bill_rate_ppt:,.2f} €/tn**, {o.total_eur / result.n_pieces:,.2f} €/kpl "
-                f"keskimäärin."
+                f"{o.total_eur:,.2f} € jaetaan tuotteille niiden painon mukaan "
+                f"(kappaleet yhteensä {result.pieces_kg:,.2f} kg), "
+                f"{o.total_eur / result.n_pieces:,.2f} €/kpl keskimäärin."
             )

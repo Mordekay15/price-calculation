@@ -25,6 +25,13 @@ def test_table_with_a_size_that_does_not_fit_converts_to_arrow():
     pa.Table.from_pandas(pd.DataFrame(rows))
     assert rows[1]["€/kpl"] is None and rows[0]["€/kpl"] == 55.0
     assert rows[0]["Ohjelmia"] == 2 and rows[1]["Ohjelmia"] is None
+    assert rows[0]["Levyn hinta (€)"] == "110.00"     # 100 kg sheet at 1100 €/tn
+
+
+def test_a_sheet_is_charged_at_its_price():
+    option = SheetOption(sw=3000, sh=1500, base_ppt=1000, adjusted_ppt=1100,
+                         packing=TWO_PROGRAMS, sheet_weight_kg=100)
+    assert option.base_sheet_eur == 100.0 and option.sheet_price_eur == 110.0
 
 
 def test_only_the_cheapest_row_is_coloured():
