@@ -5,33 +5,33 @@
 
 .DESCRIPTION
     Install these by hand first (see README, "Run on a Windows server"):
-    Python 3.12 (64-bit), Git, Microsoft Visual C++ Redistributable (x64),
-    NSSM, and optionally ODA File Converter.
+    Python 3.12 (64-bit), Microsoft Visual C++ Redistributable (x64), NSSM,
+    and optionally ODA File Converter. Git is not needed: the app folder is
+    copied to the server as it is (e.g. C:\stremet\price-calculation), and the
+    app runs from wherever this script's folder is (the folder above deploy\).
 
     Then run this script in PowerShell as administrator. It:
       1. checks that the programs above are installed,
-      2. gets the code (git clone the first time, git pull after that),
-      3. makes the Python environment (.venv) and installs requirements.txt,
+      2. unblocks the copied files (Windows marks files from a ZIP or download),
+      3. makes the Python environment (.venv) and installs requirements.txt
+         (needs internet access to pypi.org),
       4. checks that Sparrow runs,
       5. installs or updates the Windows service and starts it,
       6. opens the port in the Windows firewall,
       7. checks that the app answers.
 
-    Run it again to update the app to the latest code. The saved price lists
-    (price_data_*.json in the app folder) are kept.
+    To update: copy the new version's files over the app folder (keep the
+    price_data_*.json files, the saved price lists) and run this script again.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File setup-server.ps1
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File setup-server.ps1 -Branch main -Port 8080
+    powershell -ExecutionPolicy Bypass -File setup-server.ps1 -Port 8080
 #>
 param(
-    # Where the app is installed.
-    [string]$InstallDir = "C:\stremet\price-calculation",
-    # Which branch of the code to run.
-    [string]$Branch = "dev",
-    [string]$RepoUrl = "https://github.com/Mordekay15/price-calculation.git",
+    # The app folder: by default the folder that holds deploy\setup-server.ps1.
+    [string]$InstallDir = (Split-Path -Parent $PSScriptRoot),
     # The port people open in the browser: http://<server>:<Port>
     [int]$Port = 8501,
     [string]$ServiceName = "StremetPrice",
@@ -62,9 +62,6 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 # --- 1. Programs installed by hand ------------------------------------------
 Step "Checking the programs installed by hand"
 $missing = @()
-
-$git = Get-Command git -ErrorAction SilentlyContinue
-if ($git) { Ok "Git" } else { $missing += "Git:  winget install Git.Git" }
 
 # A native program writing to a redirected stderr is an error in Windows
 # PowerShell 5.1, so the quiet checks below run inside try/catch.
@@ -106,23 +103,30 @@ if ($missing.Count -gt 0) {
     exit 1
 }
 
-# --- 2. The code -------------------------------------------------------------
-Step "Getting the code ($Branch) into $InstallDir"
-if (Test-Path (Join-Path $InstallDir ".git")) {
-    Run git @("-C", $InstallDir, "fetch", "origin", $Branch)
-    Run git @("-C", $InstallDir, "checkout", $Branch)
-    Run git @("-C", $InstallDir, "pull", "--ff-only", "origin", $Branch)
-} else {
-    New-Item -ItemType Directory -Force -Path (Split-Path $InstallDir) | Out-Null
-    Run git @("clone", "--branch", $Branch, $RepoUrl, $InstallDir)
+# --- 2. The app folder ------------------------------------------------------
+Step "Checking the app folder $InstallDir"
+if (-not (Test-Path (Join-Path $InstallDir "app.py"))) {
+    Fail "app.py not found in $InstallDir. Keep this script in the app's deploy\ folder, or pass -InstallDir."
 }
-Ok (& git -C $InstallDir log -1 --format="%h %s")
+# Files from a ZIP or a download carry a "from the internet" mark that can
+# stop sparrow.exe and dwg2dxf.exe from running; take it off.
+Get-ChildItem $InstallDir -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notlike "*\.venv\*" } | Unblock-File
+Ok "files unblocked"
 
 # --- 3. Python environment and packages --------------------------------------
 Step "Installing the Python packages"
-$venvPython = Join-Path $InstallDir ".venv\Scripts\python.exe"
+# A running app holds its files open, so pip could not replace them.
+if (Get-Service $ServiceName -ErrorAction SilentlyContinue) { Quiet $nssm @("stop", $ServiceName) | Out-Null }
+$venv = Join-Path $InstallDir ".venv"
+$venvPython = Join-Path $venv "Scripts\python.exe"
+# A .venv copied from another computer does not work here: make it again.
+if ((Test-Path $venv) -and -not (Quiet $venvPython @("-c", "import sys"))) {
+    Warn ".venv does not run on this server (copied from another computer?); making it again"
+    Remove-Item $venv -Recurse -Force
+}
 if (-not (Test-Path $venvPython)) {
-    Run py @("-3.12", "-m", "venv", (Join-Path $InstallDir ".venv"))
+    Run py @("-3.12", "-m", "venv", $venv)
 }
 Run $venvPython @("-m", "pip", "install", "--upgrade", "pip")
 Run $venvPython @("-m", "pip", "install", "-r", (Join-Path $InstallDir "requirements.txt"))
@@ -188,4 +192,4 @@ if (-not $up) { Fail "the app did not answer on port $Port within a minute. See 
 
 Write-Host ""
 Write-Host "Done. Open http://$($env:COMPUTERNAME):$Port in a browser." -ForegroundColor Green
-Write-Host "To update later, run this script again."
+Write-Host "To update later: copy the new files over $InstallDir (keep price_data_*.json) and run this script again."

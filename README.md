@@ -409,13 +409,12 @@ also runs the real Sparrow executable and is skipped when it is not installed.
 
 ## Run on a Windows server
 
-`deploy/setup-server.ps1` installs the app as a Windows service (NSSM) and
-updates it later. First install these by hand, in PowerShell as
-administrator:
+`deploy/setup-server.ps1` installs the app as a Windows service (NSSM) from
+the app folder copied to the server; the server needs no Git or GitHub
+access. First install these by hand, in PowerShell as administrator:
 
 ```powershell
 winget install Python.Python.3.12
-winget install Git.Git
 winget install Microsoft.VCRedist.2015+.x64
 winget install NSSM.NSSM                 # or download it from https://nssm.cc
 ```
@@ -423,29 +422,30 @@ winget install NSSM.NSSM                 # or download it from https://nssm.cc
 and, for DWG files, ODA File Converter from the Open Design Alliance site
 (default install folder). Sparrow and LibreDWG come with the code in `bin/`.
 
-Then open a **new** PowerShell window as administrator (so the new programs
-are on the `PATH`), download the script and run it:
+Copy the app folder to the server, e.g. to `C:\stremet\price-calculation`
+(a ZIP of the repo is fine; leave out `.venv`, the script makes its own). Then
+open a **new** PowerShell window as administrator (so the new programs are on
+the `PATH`) and run:
 
 ```powershell
-Invoke-WebRequest https://raw.githubusercontent.com/Mordekay15/price-calculation/dev/deploy/setup-server.ps1 -OutFile setup-server.ps1
-powershell -ExecutionPolicy Bypass -File setup-server.ps1
+powershell -ExecutionPolicy Bypass -File C:\stremet\price-calculation\deploy\setup-server.ps1
 ```
 
-It checks the programs above, clones the code to `C:\stremet\price-calculation`
-(the `dev` branch), makes `.venv` and installs `requirements.txt`, checks that
-Sparrow runs, installs and starts the `StremetPrice` service (starts with
-Windows, restarts after a crash, logs in `logs\app.log`), opens the port in
-the firewall and waits until the app answers. People then open
-`http://<server>:8501`.
+It checks the programs above, unblocks the copied files (Windows marks files
+from a ZIP), makes `.venv` and installs `requirements.txt` (the server needs
+internet access to pypi.org for this), checks that Sparrow runs, installs and
+starts the `StremetPrice` service (starts with Windows, restarts after a
+crash, logs in `logs\app.log`), opens the port in the firewall and waits until
+the app answers. People then open `http://<server>:8501`.
 
-To update, run the same script again (from the app folder:
-`powershell -ExecutionPolicy Bypass -File deploy\setup-server.ps1`): it pulls
-the latest code, updates the packages and restarts the service. The saved price
-lists (`price_data_*.json` in the app folder) are kept.
+To update, copy the new version's files over the app folder, keeping the
+`price_data_*.json` files (the saved price lists), and run the same script
+again: it updates the packages and restarts the service.
 
-Options: `-InstallDir`, `-Branch` (e.g. `main`), `-Port`, `-ServiceName`, and
-`-SparrowParallel 3` for three Sparrow runs at once (default: half the cores).
-Stop or start the app with `nssm stop StremetPrice` / `nssm start StremetPrice`.
+Options: `-InstallDir` (default: the folder the script is in, above
+`deploy\`), `-Port`, `-ServiceName`, and `-SparrowParallel 3` for three
+Sparrow runs at once (default: half the cores). Stop or start the app with
+`nssm stop StremetPrice` / `nssm start StremetPrice`.
 
 ## Deploy (Streamlit Community Cloud)
 
