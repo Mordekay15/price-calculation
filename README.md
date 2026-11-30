@@ -407,6 +407,46 @@ Sparrow fixed-sheet search (with a small fake solver), the program plans of both
 packers, the supplier store, and a smoke test of the whole page. `tests/test_sparrow.py::test_real_sparrow_binary`
 also runs the real Sparrow executable and is skipped when it is not installed.
 
+## Run on a Windows server
+
+`deploy/setup-server.ps1` installs the app as a Windows service (NSSM) and
+updates it later. First install these by hand, in PowerShell as
+administrator:
+
+```powershell
+winget install Python.Python.3.12
+winget install Git.Git
+winget install Microsoft.VCRedist.2015+.x64
+winget install NSSM.NSSM                 # or download it from https://nssm.cc
+```
+
+and, for DWG files, ODA File Converter from the Open Design Alliance site
+(default install folder). Sparrow and LibreDWG come with the code in `bin/`.
+
+Then open a **new** PowerShell window as administrator (so the new programs
+are on the `PATH`), download the script and run it:
+
+```powershell
+Invoke-WebRequest https://raw.githubusercontent.com/Mordekay15/price-calculation/dev/deploy/setup-server.ps1 -OutFile setup-server.ps1
+powershell -ExecutionPolicy Bypass -File setup-server.ps1
+```
+
+It checks the programs above, clones the code to `C:\stremet\price-calculation`
+(the `dev` branch), makes `.venv` and installs `requirements.txt`, checks that
+Sparrow runs, installs and starts the `StremetPrice` service (starts with
+Windows, restarts after a crash, logs in `logs\app.log`), opens the port in
+the firewall and waits until the app answers. People then open
+`http://<server>:8501`.
+
+To update, run the same script again (from the app folder:
+`powershell -ExecutionPolicy Bypass -File deploy\setup-server.ps1`): it pulls
+the latest code, updates the packages and restarts the service. The saved price
+lists (`price_data_*.json` in the app folder) are kept.
+
+Options: `-InstallDir`, `-Branch` (e.g. `main`), `-Port`, `-ServiceName`, and
+`-SparrowParallel 3` for three Sparrow runs at once (default: half the cores).
+Stop or start the app with `nssm stop StremetPrice` / `nssm start StremetPrice`.
+
 ## Deploy (Streamlit Community Cloud)
 
 1. Push the repo to GitHub. The Linux Sparrow binary in `bin/sparrow` is
@@ -465,6 +505,7 @@ view/                   Streamlit UI
   sparrow_progress.py   progress bar while Sparrow runs
 
 bin/                    the Sparrow executables (see "Sparrow executable")
+deploy/setup-server.ps1 installs or updates the app on a Windows server (see "Run on a Windows server")
 tests/                  pytest suite (see "Tests" above)
 ```
 
