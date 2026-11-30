@@ -371,7 +371,7 @@ Two environment variables override it:
 
 | Variable | Default | What it sets |
 |---|---|---|
-| `SPARROW_PARALLEL` | cores ÷ 2 | Sparrow runs at once, for the whole app |
+| `SPARROW_PARALLEL` | cores ÷ 2 (3 on the Windows server, set by `deploy/setup-server.ps1`) | Sparrow runs at once, for the whole app |
 | `SPARROW_THREADS` | Sparrow's own (3) | `--workers` of every run |
 
 The DXF tab remembers every successful run for the session: the same question
@@ -442,9 +442,18 @@ To update, copy the new version's files over the app folder, keeping the
 `price_data_*.json` files (the saved price lists), and run the same script
 again: it updates the packages and restarts the service.
 
-Options: `-InstallDir` (default: the folder the script is in, above
-`deploy\`), `-Port`, `-ServiceName`, and `-SparrowParallel` (Sparrow runs at
-once, default 3 for the server's 4 cores; `0` picks half the cores). Stop or start the app with
+**Sparrow runs at once.** The script sets the service to run **3** Sparrow
+nestings at once by default (for the server's 4 cores; see *Sparrow
+executable*). To change it, pass `-SparrowParallel` and run the script again,
+e.g. 2 for a 2- or 3-core server, or 0 to let the app use half the cores:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\stremet\price-calculation\deploy\setup-server.ps1 -SparrowParallel 2
+```
+
+Other options: `-InstallDir` (default: the folder the script is in, above
+`deploy\`), `-Port` (default 8501) and `-ServiceName` (default
+`StremetPrice`). Stop or start the app with
 `nssm stop StremetPrice` / `nssm start StremetPrice`.
 
 ## Deploy (Streamlit Community Cloud)

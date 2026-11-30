@@ -28,6 +28,12 @@
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File setup-server.ps1 -Port 8080
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File setup-server.ps1 -SparrowParallel 2
+
+    Sparrow runs at once. By default 3 (for a 4-core server); 0 lets the app
+    use half the cores.
 #>
 param(
     # The app folder: by default the folder that holds deploy\setup-server.ps1.
