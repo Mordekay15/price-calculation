@@ -167,3 +167,28 @@ def test_an_entity_that_cant_be_read_is_skipped_and_logged(caplog):
     assert part.problems == [] and round(part.outline.width_mm) == 300
     assert [r.getMessage() for r in caplog.records] == [
         "plate.dxf: skipped what can't be read on layer 'LOGO': OLE2FRAME ×1"]
+
+
+def test_oda_found_by_env_var(monkeypatch, tmp_path):
+    exe = tmp_path / "ODAFileConverter.exe"
+    exe.write_bytes(b"")
+    monkeypatch.setenv("ODA_BIN", str(exe))
+    assert dwg.oda_executable() == str(exe)
+
+
+def test_oda_newest_versioned_folder_on_windows(monkeypatch, tmp_path):
+    """The installer names the folder by version, e.g. "ODAFileConverter 26.4.0"."""
+    for version in ("25.12.0", "26.4.0", "26.10.0"):
+        folder = tmp_path / "ODA" / f"ODAFileConverter {version}"
+        folder.mkdir(parents=True)
+        (folder / "ODAFileConverter.exe").write_bytes(b"")
+    monkeypatch.delenv("ODA_BIN", raising=False)
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    monkeypatch.setattr(dwg.sys, "platform", "win32")
+    assert "26.10.0" in dwg.oda_executable()
+
+
+def test_no_oda_found_leaves_ezdxf_default(monkeypatch):
+    monkeypatch.delenv("ODA_BIN", raising=False)
+    monkeypatch.setattr(dwg.sys, "platform", "linux")
+    assert dwg.oda_executable() is None

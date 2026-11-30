@@ -316,7 +316,11 @@ The DXF tab also takes DWG files. Python can't read DWG, so each one is first
 converted to DXF (`core/dwg.py`), by the first converter found:
 
 1. **ODA File Converter** (free, most reliable): install it from the Open
-   Design Alliance site; ezdxf finds it in its default install folder.
+   Design Alliance site. On Windows the app finds it in
+   `C:\Program Files\ODA\ODAFileConverter <version>\` (the newest version
+   if there are several); anywhere else, set the `ODA_BIN` environment variable
+   to `ODAFileConverter.exe`. It is not shipped in `bin/`: it is ODA's own
+   program under their licence, installed on the server.
 2. **LibreDWG** `dwg2dxf` (open source): the `LIBREDWG_BIN` environment
    variable, `bin/dwg2dxf` (`bin/dwg2dxf.exe` on Windows), or `dwg2dxf` on the
    `PATH`.
