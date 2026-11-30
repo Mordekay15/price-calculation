@@ -31,15 +31,15 @@ _RATE_KEYS = {          # WorkRates field -> sidebar widget key
     "weld_m_per_h":          "work_weld_m_per_h",
     "weld_eur_per_h":        "work_weld_eur_per_h",
 }
-_SETUP_KEYS = ("work_setup_1", "work_setup_2", "work_setup_3")
-RATE_KEYS = (*_RATE_KEYS.values(), *_SETUP_KEYS)    # the sidebar's, kept by "Tyhjennä kaikki"
+RATE_KEYS = tuple(_RATE_KEYS.values())    # the sidebar's, kept by "Tyhjennä kaikki"
 
 
 # ── Sidebar: the shop's rates ─────────────────────────────────────────────────
 
 def render_rates() -> None:
     """The work rates, folded in the sidebar. Laser seconds and €/s come from
-    the speed table; everything here is a selling price (no margin)."""
+    the speed table; everything here is a selling price (no margin). The
+    setup is on each card only (``render_work_inputs``)."""
     d = WorkRates()
     with st.expander("Työn hinnat"):
         st.number_input("Levari, iskun hinta (€)", min_value=0.0, value=d.eur_per_hit,
@@ -54,23 +54,15 @@ def render_rates() -> None:
                         key=_RATE_KEYS["weld_m_per_h"])
         c2.number_input("Hitsaus (€/h)", min_value=0.0, value=d.weld_eur_per_h, step=5.0,
                         key=_RATE_KEYS["weld_eur_per_h"])
-        st.markdown("Asetus (€/erä) työvaiheiden mukaan",
-                    help="Asetuskustannus ei riipu kappalemäärästä. Työvaiheita ovat "
-                         "leikkaus, taivutus, kierteet, hitsaus ja alihankinta.")
-        for col, key, label, value in zip(st.columns(3), _SETUP_KEYS,
-                                          ("1 vaihe", "2 vaihetta", "3+ vaihetta"),
-                                          d.setup_eur):
-            col.number_input(label, min_value=0.0, value=value, step=5.0, key=key)
 
 
 def current_rates() -> WorkRates:
-    """The rates set in the sidebar (the defaults before it is drawn)."""
+    """The rates set in the sidebar (the defaults before it is drawn); the
+    setup by work steps is always the default (40 / 60 / 80 €), changed on
+    the card."""
     d = WorkRates()
     ss = st.session_state
-    return WorkRates(
-        **{f: float(ss.get(k, getattr(d, f))) for f, k in _RATE_KEYS.items()},
-        setup_eur=tuple(float(ss.get(k, v)) for k, v in zip(_SETUP_KEYS, d.setup_eur)),
-    )
+    return WorkRates(**{f: float(ss.get(k, getattr(d, f))) for f, k in _RATE_KEYS.items()})
 
 
 # ── Part card: Työvaiheet ─────────────────────────────────────────────────────
@@ -79,6 +71,10 @@ _METHODS = {LASER: "Laser", PUNCH: "Levari"}
 _AUTO_HELP = ("Kentän arvo on laskettu automaattisesti. Kirjoita oma arvo "
               "korvataksesi sen; tyhjennä kenttä palataksesi automaattiseen.")
 
+
+_SETUP_HELP = ("Kerran erää kohden, kappalemäärästä riippumatta. Oletus työvaiheiden "
+               "mukaan: 1 vaihe {:.0f} €, 2 vaihetta {:.0f} €, 3+ vaihetta {:.0f} €. "
+               "Työvaiheita ovat leikkaus, taivutus, kierteet, hitsaus ja alihankinta.")
 
 AUTO_SHOWN = "auto_inputs_shown"   # widget key -> the automatic value it last held
 
@@ -198,7 +194,7 @@ def render_work_inputs(key: str, *, material: str | None, thickness: str | None,
                             weld_m=weld_m, subcontract_eur=subcontract)
         setup = auto_input(c[1], "Asetus (€/erä)", f"work_setup_{key}",
                       default_setup(inputs, rates), step=5.0, fmt="%.0f",
-                      help="Oletus työvaiheiden määrän mukaan (sivupalkin Työn hinnat).")
+                      help=_SETUP_HELP.format(*WorkRates().setup_eur))
         inputs = WorkInputs(**{**inputs.__dict__, "setup_eur": setup})
 
     cheaper = cheaper_method(inputs, rates)
