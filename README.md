@@ -284,6 +284,9 @@ streamlit run app.py
 
 The DXF tab needs the Sparrow executable (see below).
 
+Uploads are allowed up to 500 MB per file (an RFQ ZIP can be over 300 MB;
+`server.maxUploadSize` in `.streamlit/config.toml`).
+
 Price lists are uploaded as PDFs in the sidebar (Tata Steel and Tibnor are
 detected automatically). They are saved as `price_data_<supplier>.json` next to
 the app, so re-upload only when a new monthly list arrives. Copper has no list
@@ -355,8 +358,8 @@ Sparrow and set `SPARROW_BIN` or replace the file in `bin/`.
 Each Sparrow run takes the search time (*Sijoittelun hakuaika*), however many
 cores it has: more threads only make the layout a little tighter in that time.
 So a group is nested faster by running several runs at once: its sheet sizes
-are nested in parallel, the number set by the cores the app may use (a
-container's CPU limit included), halved because one run keeps about two cores
+are nested in parallel, the number set by the cores the app may use,
+halved because one run keeps about two cores
 busy. That is 1 on a 2-core host (one size at a time, as before) and 2 on 4
 cores. Groups are still nested one after another. Every Sparrow process of the
 app takes one of these slots, so two people nesting at once share the cores.
@@ -399,25 +402,6 @@ utilisation, the fewest-sheets plan, the DXF reader rules (on drawings generated
 Sparrow fixed-sheet search (with a small fake solver), the program plans of both
 packers, the supplier store, and a smoke test of the whole page. `tests/test_sparrow.py::test_real_sparrow_binary`
 also runs the real Sparrow executable and is skipped when it is not installed.
-
-## Run with Docker
-
-The `Dockerfile` builds an image with Python 3.12, the packages, the libraries
-the STEP reader needs, and the Linux Sparrow and dwg2dxf from `bin/`. With
-Docker installed (on Windows: Ubuntu in WSL2 with Docker Engine):
-
-```bash
-docker compose up -d --build      # build and start; open http://localhost:8501
-docker compose logs -f            # what the app prints
-git pull && docker compose up -d --build   # update to the latest code
-docker compose down               # stop
-```
-
-The saved price lists are written to `data/` next to `compose.yaml`, so they
-survive rebuilds. `compose.yaml` sets `SPARROW_PARALLEL=3`: three Sparrow
-runs at once, for the server's 4 dedicated cores (see *Sparrow executable*).
-Change the number there, or remove the line to pick it from the cores. The container restarts by itself after a crash or reboot.
-Uploads are allowed up to 500 MB per file (an RFQ ZIP can be over 300 MB).
 
 ## Deploy (Streamlit Community Cloud)
 
