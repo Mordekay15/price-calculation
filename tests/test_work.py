@@ -78,6 +78,16 @@ def test_5610542_steel_20mm_70_pieces():
 def test_welding_is_metres_over_metres_per_hour_times_the_hourly_rate():
     cost = work_cost(WorkInputs(weld_m=0.75), 1, RATES)
     assert cost.welding == pytest.approx(30)          # 0.75 m / 1.5 m/h × 60 €/h
+    # The card's own speed and rate.
+    own = work_cost(WorkInputs(weld_m=0.75, weld_m_per_h=3.0, weld_eur_per_h=80.0), 1, RATES)
+    assert own.welding == pytest.approx(20)           # 0.75 m / 3 m/h × 80 €/h
+
+
+def test_a_levari_hit_is_priced_at_the_cards_own_rate():
+    assert work_cost(WorkInputs(method=PUNCH, hits=100), 1, RATES).cutting \
+        == pytest.approx(0.8)                         # 100 × 0.008 €
+    assert work_cost(WorkInputs(method=PUNCH, hits=100, eur_per_hit=0.01), 1, RATES).cutting \
+        == pytest.approx(1.0)
 
 
 def test_setup_follows_the_phases_unless_set():

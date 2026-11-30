@@ -12,7 +12,7 @@ from core.model import Assembly, AssemblyWork, BoughtPart
 from core.quote import QuoteLine, quote_pdf, quote_xlsx
 from core.work import LaserSpeed, WorkInputs, WorkRates
 
-RATES = WorkRates()          # welding 1.5 m/h at 60 €/h: 40 €/m
+RATES = WorkRates()          # welding (on the work) 1.5 m/h at 60 €/h: 40 €/m
 
 
 
@@ -41,22 +41,22 @@ def test_an_assembly_adds_its_parts_bought_parts_and_work():
                               other_eur=2.0))
     assert per_unit([a, Assembly("y", "Toinen", {"p2": 1})]) == {"p1": 1, "p2": 3}
     # Batch 1: setup 60 + fitting 30 min = 90 €, welding 0.5 m = 20 €, other 2 €.
-    assert work_eur(a.work, 1, RATES) == pytest.approx(112.0)
-    assert work_eur(a.work, 10, RATES) == pytest.approx(6 + 30 + 20 + 2)
-    one, ten = assembly_prices(a, {"p1": [10.0, 8.0], "p2": [4.0, 3.0]}, [1, 10], RATES)
+    assert work_eur(a.work, 1) == pytest.approx(112.0)
+    assert work_eur(a.work, 10) == pytest.approx(6 + 30 + 20 + 2)
+    one, ten = assembly_prices(a, {"p1": [10.0, 8.0], "p2": [4.0, 3.0]}, [1, 10])
     assert one.parts == pytest.approx(18.0) and one.bought == pytest.approx(3.0)
     assert one.unit == pytest.approx(18 + 3 + 112)
     assert ten.unit == pytest.approx(14 + 3 + 58) and ten.total == pytest.approx(750)
     # Putting a bought part in is priced with it.
     pem = Assembly("z", "Levy", {}, [BoughtPart("PEM", 4, 0.10, 0.20)])
-    assert assembly_prices(pem, {}, [1], RATES)[0].bought == pytest.approx(1.2)
+    assert assembly_prices(pem, {}, [1])[0].bought == pytest.approx(1.2)
     # A part without a price leaves the assembly unpriced.
-    assert assembly_prices(a, {"p1": [None]}, [1], RATES)[0].unit is None
+    assert assembly_prices(a, {"p1": [None]}, [1])[0].unit is None
 
 
 def test_an_assembly_is_one_line_in_the_pdf_and_excel():
     a = Assembly("x", "Runko", {"p1": 1}, [BoughtPart("Tappi", 6, 0.5)])
-    line = QuoteLine("Runko", prices=tuple(assembly_prices(a, {"p1": [10.0]}, [1], RATES)),
+    line = QuoteLine("Runko", prices=tuple(assembly_prices(a, {"p1": [10.0]}, [1])),
                      parts=("Pohja.dxf × 1", "Tappi × 6"))
     assert quote_pdf([line], [1], [13.0]).startswith(b"%PDF")
     wb = openpyxl.load_workbook(io.BytesIO(quote_xlsx([line], [1])))
@@ -222,7 +222,7 @@ def test_a_subassembly_is_priced_inside_its_parent():
     assert [a.id for a in tops([sub, top])] == ["t"]
     assert counts([sub, top]) == {"t": 1, "s": 3}
     assert per_unit([sub, top]) == {"p": 6, "q": 1}
-    prices = tree_prices([sub, top], {"p": [2.0], "q": [5.0]}, [10], RATES)
+    prices = tree_prices([sub, top], {"p": [2.0], "q": [5.0]}, [10])
     assert prices["s"][0].qty == 30 and prices["s"][0].unit == pytest.approx(5.0)
     assert prices["t"][0].parts == pytest.approx(5.0 + 3 * 5.0)
     # A loop is cut: neither is the other's subassembly.
@@ -261,17 +261,10 @@ def test_only_an_assembly_drawings_own_notes_are_its_bought_parts():
         assemblies.sync_drawing_fasteners(lines, lambda cid: "RST 1.4301")
         assemblies.sync_drawing_fasteners(lines)                    # only once
         st.session_state["drawn"] = [(b.name, b.qty, b.eur) for b in store["drawing:d"].bought]
-        # Joined by hand: the parts' fasteners stay on their cards.
-        assemblies.join(["p", "q"], "Kehys")
-        hand = next(a for a in store.values() if a.by_hand)
-        st.session_state["hand"] = (sorted(store), hand.members, hand.bought)
 
     at = AppTest.from_function(page).run()
     assert not at.exception
     assert at.session_state["drawn"] == [("M6-RUUVIT", 4, 0.80)]
-    ids, members, bought = at.session_state["hand"]
-    assert ids[0] == "drawing:d" and ids[1].startswith("hand:") and len(ids) == 2
-    assert (members, bought) == ({"p": 1, "q": 1}, [])
 
 
 def test_on_the_page_a_parts_fasteners_are_its_own_bought_parts_wherever_it_goes():
@@ -298,23 +291,6 @@ def test_on_the_page_a_parts_fasteners_are_its_own_bought_parts_wherever_it_goes
     keys = {n.key for n in at.number_input}
     assert not {f"work_{k}_f0" for k in ("fasteners", "fastener_eur", "insert_eur")} & keys
     assert "work_weld_f0" in keys
-    # "Uusi kokoonpano": the press-nutted plate and an angle welded together.
-    at.multiselect(key="asm_new_parts").set_value(["f0", "f1"]).run()
-    at.text_input(key="asm_new_name").set_value("Runko").run()
-    at.button(key="asm_new_go").click().run()
-    assert not at.exception
-    store = at.session_state[ASSEMBLIES]
-    (aid, a), = store.items()
-    assert aid.startswith("hand:") and a.name == "Runko"
-    assert a.members == {"f0": 1, "f1": 1} and a.bought == []
-    # The plate keeps its nuts in the assembly; the assembly welds.
-    assert at.session_state["work"]["f0"].fasteners == 4
-    assert "work_weld_f0" not in {n.key for n in at.number_input}
-    # "Pura" leaves the parts loose.
-    at.button(key=f"asm_del_{aid}").click().run()
-    assert not at.exception
-    assert at.session_state[ASSEMBLIES] == {}
-    assert sorted(at.session_state["ids"]) == ["f0", "f1", "f2", "f3"]
     # A removed card leaves no Ostetut osat behind.
     at.button(key="dxf_del_f0").click().run()
     assert not at.exception

@@ -41,7 +41,6 @@ from view.dxf_files import (
     card_texts,
     empty_cards,
     evict,
-    evict_all,
     fill_material,
     folder_of,
     material_keys,
@@ -65,7 +64,7 @@ from view.dxf_nesting import (
 from view.quote import BATCHES_KEY, current_sizes, per_card
 from view.ui import headless, is_headless, keep, st
 from view.undo import render_undo, undoable
-from view.work import RATE_KEYS, auto_input, render_work_inputs
+from view.work import auto_input, render_work_inputs
 
 BOM, NESTING, PRICING = "1 · Osat ja tiedostot", "2 · Nestaus", "3 · Hinnoittelu"
 SCREENS = (BOM, NESTING, PRICING)
@@ -148,7 +147,7 @@ def _render_next(screen: str) -> None:
                    on_click=_go, args=(SCREENS[at + 1],), width="stretch")
 
 
-# Kept by "Tyhjennä kaikki": the sidebar (price lists, copper, work rates),
+# Kept by "Tyhjennä kaikki": the sidebar (price lists, copper),
 # the open menu, the Eräkoot switch, and the drop area's counter (its old files must not return).
 _KEPT = ("upload_", "copper_", "manual_route", "menu", "dxf_inbox", BATCHES_KEY)
 
@@ -157,9 +156,8 @@ def clear_all() -> None:
     """Everything of the quote at once: the files, the cards, the nesting, the
     batch sizes and the calculator (and any "Kumoa" still offered)."""
     ss = st.session_state
-    keep = set(RATE_KEYS)
     for key in [k for k in ss.keys() if isinstance(k, str)]:
-        if key not in keep and not key.startswith(_KEPT):
+        if not key.startswith(_KEPT):
             del ss[key]
     ss["dxf_inbox"] = ss.get("dxf_inbox", 0) + 1      # a fresh, empty drop area
     ss[MENU] = BOM
@@ -222,7 +220,7 @@ def _render_status(screen: str, nest: NestState, priced: bool) -> None:
             return ":green[valmis]" if nest.groups else ":gray[odottaa osia]"
         return ":green[hinta valmis]" if priced else ":gray[odottaa nestausta]"
 
-    flow = st.container(border=True)
+    flow = st.container(border=True, key="dxf_flow")
     with flow:
         flow.markdown("  →  ".join(
             (f"**{s}**" if s == screen else s) + " " + state(s) for s in SCREENS),
@@ -243,16 +241,10 @@ def _render_part_cards(parts, materials: list[str], lookup: dict,
     ss = st.session_state
     rows: dict[str, dict] = {}
     ss[_ROWS] = rows                            # filled by the cards below
-    title, view_col, _gap, clear = st.columns([3, 2, 3, 2], vertical_alignment="center")
+    title, view_col, _gap = st.columns([3, 2, 5], vertical_alignment="center")
     title.markdown("**Osat**")
     view = view_col.segmented_control("Näkymä", (CARDS, TABLE), default=CARDS, key=_VIEW,
                                       label_visibility="collapsed") or CARDS
-    if len(parts) > 1:
-        # Behind a popover: one stray click shouldn't drop every card's setup.
-        with clear.popover("Poista kaikki", width="stretch"):
-            st.button(f"Kyllä, poista kaikki {len(parts)} osaa", key="dxf_del_all",
-                      type="primary",
-                      on_click=undoable(evict_all, f"kaikki {len(parts)} osaa"))
     table_slot = st.container() if view == TABLE else None
     drawing_of = assemblies.drawings()          # assembly id: its drawing's card
     card_of = source_cards()
@@ -304,9 +296,7 @@ def _render_part_cards(parts, materials: list[str], lookup: dict,
             st.caption(f"#{i + 1} · {parts[i][1].name}: kortti on toisessa kokoonpanossa.")
         draw([i for i in mine if i not in products], f"{_PAGE}_{aid}")
 
-    assemblies.render(card_of, draw_assembly, evict,
-                      {fid: f"#{i + 1} · {part.name}" for i, (fid, part) in enumerate(parts)
-                       if fid not in drawing_of.values()})
+    assemblies.render(card_of, draw_assembly, evict)
     for idx, (fid, shape) in enumerate(parts):
         rows.setdefault(fid, {"#": idx + 1, "Osa": shape.name, "Tila": _DRAWING})
     ss[_ISSUES] = {fid: r["Tila"] for fid, r in rows.items()
@@ -526,10 +516,6 @@ def _render_preview(shape: FlatShape, bends: list | None = None) -> None:
                    f"(piirustuksessa {shape.drawn_blank_mm:.1f} mm)]",
                    help="Piirustuksen aihio ei vastaa sen profiilia, joten leveys on "
                         "laskettu profiilin poikkileikkauksesta (K = 0,44).")
-    if shape.outside_count:
-        st.caption(f"{shape.outside_count} kuviota ohitettu",
-                   help="Osan ulkopuolella olevat kuviot (esim. lisäkuvat tai irralliset "
-                        "viivat) eivät ole osaa, eikä niitä näytetä esikatselussa.")
 
 
 def _unit_reason(shape: FlatShape, item: Part | None, doc_ids) -> str | None:

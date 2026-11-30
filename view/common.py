@@ -13,10 +13,11 @@ from core.pricing import (
 )
 from core.cutting_stock import have_solver
 from core.sheet_cost import EdgeGaps, piece_costs
-from core.work import WorkCost
+from core.work import WorkCost, WorkRates
 from core.model import Product
 from view.drawing import edge_gaps_svg
 from view.ui import st
+from view.work import min_cut_key
 
 
 def materials_with_copper(lookup: dict) -> list[str]:
@@ -184,11 +185,17 @@ def _render_main_settings(*, key_prefix: str, separate_label: str) -> tuple[floa
     Returns ``(margin_pct, nest_mode)``; ``nest_mode`` is "combined" or
     "separate".
     """
-    c1, c2 = st.columns([1, 3], vertical_alignment="bottom")
+    c1, c_min, c2 = st.columns([1, 1, 2], vertical_alignment="bottom")
     margin_pct = c1.number_input(
         "Materiaalin kate (%)", min_value=0.0, value=15.0, step=0.5,
         key=f"{key_prefix}_margin_pct",
     )
+    # Per sheet, over every part cut from it: here, not on a card.
+    c_min.number_input("Leikkaus vähintään (€/levy)", min_value=0.0,
+                       value=WorkRates().min_cut_eur_per_sheet, step=1.0,
+                       key=min_cut_key(key_prefix),
+                       help="Jos levyn osien leikkaus (laser tai levari) maksaa vähemmän, "
+                            "levyltä veloitetaan silti tämä. Jaetaan levyn osille.")
     # A switch, off by default: parts of the same material share sheets
     # unless each is to be calculated on its own.
     separate = c2.toggle(separate_label, key=f"{key_prefix}_nest_separate",

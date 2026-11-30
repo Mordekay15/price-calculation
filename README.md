@@ -13,8 +13,8 @@ A Streamlit app that prices sheet-metal parts from supplier price lists.
   other screens' inputs are kept. Upload one DXF or DWG per part. The real shapes are
   nested with the [Sparrow](https://github.com/JeroenGar/sparrow) solver. Dropped
   files become part cards and the drop area empties; a card's **Poista**
-  button removes the part, and **Poista kaikki** above the cards (asks to
-  confirm) removes them all. A file whose name is already on a card is not
+  button removes the part, and **Tyhjennä kaikki** in the bar at the top (asks
+  to confirm) empties the whole quote. A file whose name is already on a card is not
   added again: a warning names it and its card for 15 seconds (to replace a changed
   drawing, remove the old card first). Nor is any file (DXF, DWG, PDF or STEP)
   with the same name and the same bytes as one already kept, from whatever folder
@@ -70,11 +70,15 @@ the quantity). Work has no margin; its rates are selling prices.
   otherwise; rows can be edited and added by hand. They are the part's own,
   so they stay with it in an assembly, and show as `└ … (ostettu)` rows under
   it in Eräkohtaiset hinnat. (Pikalaskuri keeps a count × two prices.)
-- **Welding**: metres ÷ m/h × €/h. **Subcontracting** €/kpl.
+- **Welding**: metres ÷ m/h × €/h, all three on the card (1.5 m/h and
+  60 €/h to start). **Subcontracting** €/kpl. **Levari**: hits × € / isku
+  (0.008 € to start), also on the card.
 - **Setup** per batch by the number of work phases: 40 / 60 / 80 €.
 
 An input starts with its automatic value; typing replaces it, clearing the
-input goes back to it. The rates are under **Työn hinnat** in the sidebar.
+input goes back to it. Every work rate is on the card; only **Leikkaus
+vähintään (€/levy)**, the cutting minimum per sheet (7 € to start), is with
+the nesting settings, since it is shared by every part cut from the sheet.
 
 ## Quote (Tarjous) and batch sizes
 
@@ -248,7 +252,7 @@ parts, work and contents.
   `batch × kpl / kokoonpano` pieces, so its setup and sheets are shared over
   all of them. One assembly costs its parts' €/kpl × kpl/kokoonpano, plus the
   bought parts, plus the assembly work. The work is `(setup min / batch +
-  fitting min) / 60 × €/h`, welding at the sidebar's welding rate, and
+  fitting min) / 60 × €/h`, welding at the assembly's own m/h and €/h, and
   anything else per assembly. The assembly lists its parts with their kpl /
   kokoonpano (the cards don't mention it), and a part in an assembly is not
   quoted separately.
@@ -462,7 +466,7 @@ view/                   Streamlit UI
   dxf_nesting.py        the DXF tab's run row, the Sparrow runs, cached results and prices
   common.py             inputs, the per-group loop, totals, pieces summary
   sheet_usage.py        the sheet-size table, metrics and price breakdown
-  work.py               the work rates (sidebar), Työvaiheet on the cards, work per product
+  work.py               Työvaiheet on the cards (with every work rate), work per product
   bought.py             Ostetut osat: the one bought-parts table of cards and assemblies
   quote.py              the Tarjous header, prices per batch size and the downloads
   attachments.py        PDF/STEP files on the DXF tab, links, previews
