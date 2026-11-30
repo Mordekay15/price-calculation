@@ -10,6 +10,7 @@ its material and thickness. It keeps them while files join or leave it, and
 The card itself is drawn by ``view.dxf_tab``."""
 
 import copy
+import hashlib
 import re
 import time
 import unicodedata
@@ -68,6 +69,7 @@ def render_drop_area() -> list[tuple[str, DxfFile]]:
     uploaded = st.file_uploader(
         "Lataa DXF-, DWG-, PDF- tai STEP-tiedostot tai ZIP",
         accept_multiple_files=True,
+        label_visibility="collapsed",   # the drop area says the same in bold
         key=f"dxf_uploader_{st.session_state.get(_INBOX, 0)}",
         help="Vedä tiedostot alueelle tai valitse ne koneelta. Voit ladata useita "
              "tiedostoja kerralla. Saman osanumeron tiedostot (DXF, DWG, STEP, PDF) "
@@ -83,9 +85,8 @@ def render_drop_area() -> list[tuple[str, DxfFile]]:
     parts = sync()
     sync_assemblies()
     if not step_available() and any(bom.is_step(d.name) for d in attachments.docs().values()):
-        st.warning("STEP-malleja ei voi lukea tällä palvelimella: Open CASCADE (cadquery-ocp) "
-                   "ei lataudu, yleensä koska libGL puuttuu (packages.txt). Osat hinnoitellaan "
-                   "DXF:stä ja piirustuksista ilman STEP-mallia.")
+        st.warning("STEP-malleja ei voi avata tällä palvelimella. Osat hinnoitellaan "
+                   "DXF:stä ja piirustuksista.")
     skipped = st.session_state.get(_SKIPPED)
     if skipped:
         more = len(skipped) - _SKIPPED_SHOWN
@@ -183,11 +184,9 @@ def _duplicate_warning(names: list[str], until: float,
     lines = [f"- **{n}** (osa #{idx[n] + 1})" if n in idx else f"- **{n}**"
              for n in names]
     st.warning(
-        ("Tiedosto on jo lisätty, joten sitä ei lisätty uudelleen:"
-         if len(names) == 1 else
-         "Tiedostot on jo lisätty, joten niitä ei lisätty uudelleen:")
+        ("Jo lisätty:" if len(names) == 1 else "Jo lisätyt:")
         + "\n\n" + "\n".join(lines)
-        + "\n\nJos tiedosto on muuttunut, poista vanha osa ensin ja lataa se sitten uudelleen."
+        + "\n\nPoista vanha osa ensin, jos haluat ladata uuden version."
     )
 
 
@@ -197,10 +196,14 @@ def ingest(uploaded) -> bool:
     the drop area (Streamlit can't remove one file from an uploader, only
     start a new one). A file whose name was dropped already is not added
     again; its name goes to ``_DUPES`` for the warning (a drop without one
-    clears it). True when something was dropped."""
+    clears it). Nor is a file with the same name and the same bytes as one
+    already kept, from whatever folder: an RFQ often has a drawing or model
+    twice (in two folders, or loose and in the ZIP), and it would make a
+    second card or be listed twice on one. True when something was dropped."""
     known = files.inputs()
     dropped = [up for up in uploaded or [] if up.file_id not in known]
     names = {(f.folder, f.name) for f in known.values()}
+    same = {(f.name, f.digest) for f in known.values() if f.digest}
     dupes, skipped = [], []
     todo = _unzipped(dropped, skipped)
     bar = st.progress(0.0) if len(todo) > 5 else None
@@ -217,11 +220,16 @@ def ingest(uploaded) -> bool:
             dupes.append(name)
             continue
         data = up.getvalue()
+        kind = file_kind(name)
+        digest = hashlib.sha1(data).hexdigest()
+        if (name, digest) in same:
+            dupes.append(name)
+            continue
         # A file of a ZIP is read from it again when needed; a file dropped on
         # its own is kept only when it is read later (a PDF or STEP model).
         again = up.getvalue if hasattr(up, "folder") else None
-        f = InputFile(up.file_id, name, file_kind(name), again, folder=folder,
-                      size_bytes=len(data))
+        f = InputFile(up.file_id, name, kind, again, folder=folder,
+                      size_bytes=len(data), digest=digest)
         if f.kind in ("pdf", "step"):
             attachments.add_doc(f, data)
             if f.kind == "step" and step_available():
@@ -232,6 +240,7 @@ def ingest(uploaded) -> bool:
         else:
             add_drawing(f, data)
         names.add((folder, name))
+        same.add((name, digest))
     if bar is not None:
         bar.empty()
     if dropped:
@@ -559,7 +568,8 @@ def evict(fid: str) -> None:
             attachments.remove_doc(d)
     for key in (*(material_keys(item) if item else ()), f"dxf_unit_ok_{fid}",
                 f"dxf_src_{fid}",
-                f"dxf_turn_{fid}"):
+                f"dxf_turn_{fid}",
+                *(f"dxf_notcut_{sid}" for sid in (item.members if item else [fid]))):
         ss.pop(key, None)
     shown = ss.get(AUTO_SHOWN, {})
     for key in [k for k in shown if ids_in([fid]).search(k)]:
@@ -569,19 +579,6 @@ def evict(fid: str) -> None:
     for key in [k for k in bends if k[0] == fid]:
         del bends[key]
     sync()
-
-
-def evict_all() -> None:
-    """The "Poista kaikki" button: every card's "Poista" at once."""
-    for fid in list(parts()):
-        evict(fid)
-    for doc_id in list(attachments.docs()):
-        attachments.remove_doc(doc_id)
-    for key in (*files.KEYS, PARTS, _HIDDEN, FILL_ASKED,
-                _DUPES, _SKIPPED,   # these warnings name files that are gone
-                _BEND_LINES,
-                AUTO_SHOWN, bought.SEEDS, *material_agent.KEYS, *assemblies.KEYS):
-        st.session_state.pop(key, None)
 
 
 def model_bends(fid: str, shape: FlatShape, item: Part | None) -> list | None:

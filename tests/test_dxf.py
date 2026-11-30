@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from core.dxf import read_dxf
+from core.dxf import NOT_READ, read_dxf
 from core.geometry import min_area_angle, point_in_polygon, rotate_translate
 from tests.conftest import dxf_bytes, rect
 
@@ -297,7 +297,7 @@ def test_gap_in_the_outline(drawing):
     doc, msp = drawing()
     for a, b in [((0, 0), (300, 0)), ((300, 0), (300, 200)), ((300, 200), (0, 200)), ((0, 200), (0, 2))]:
         msp.add_line(a, b)
-    assert "suljettua ääriviivaa" in refused(doc)
+    assert "ääriviivaa ei löytynyt" in refused(doc)
 
 
 def test_gap_in_a_hole(drawing):
@@ -328,7 +328,7 @@ def test_self_crossing_outline(drawing):
 
 def test_not_a_dxf_file():
     report = read_dxf(b"this is not a dxf file", "x.dxf").part()
-    assert "ei voitu lukea" in " ".join(report.problems)
+    assert report.problems == [NOT_READ]
 
 
 def test_a_file_keeps_its_part_after_forgetting_its_lines(drawing):
@@ -620,8 +620,56 @@ def test_a_sheet_whose_part_cant_be_told_is_never_priced_as_its_frame(drawing):
     _sheet(msp)
     _flat(msp)
     _flat(msp, 240, 100)                # a second part just like it
+    msp.add_circle((150, 250), 3)       # a symbol drawn apart: no part
     report = part_of(doc)
-    assert report.outline is None and "näkymää" in report.problems[0]
+    assert report.outline is None and "Valitse osa" in report.problems[0]
+    # The part built from each whole view, biggest first, for the user to
+    # choose from on the card; where each lies on the sheet.
+    assert "Valitse osa kuvasta" in report.problems[0]
+    assert [(round(o.outline.width_mm), round(o.outline.height_mm), len(o.holes), o.problems)
+            for o in report.view_options] == [(100, 25, 2, []), (100, 25, 2, []),
+                                              (80, 25, 0, [])]      # and the side view
+    assert sorted(min(y for _, y in o.on_sheet) for o in report.view_options) \
+        == [100, 100, 200]
+
+
+def test_a_view_drawn_in_open_lines_is_not_offered_as_the_part(drawing):
+    # A strip drawn broken: its only closed outlines are its holes.
+    doc, msp = drawing()
+    _sheet(msp)
+    for y in (100, 200):
+        msp.add_line((240, y), (340, y))
+        msp.add_line((240, y + 6), (340, y + 6))
+        msp.add_circle((250, y + 3), 2.25)
+    report = part_of(doc)
+    # Only the side view is offered: the strips enclose nothing.
+    assert report.outline is None
+    assert [round(o.outline.width_mm) for o in report.view_options] == [80]
+
+
+def test_a_view_whose_outline_other_lines_run_into_is_offered_whole(drawing):
+    # A plate whose outline other lines run into (the edges of its pads), so
+    # that it closes into no single ring: its holes are not the part.
+    doc, msp = drawing()
+    _sheet(msp)
+    xs = (240, 255, 325, 340)
+    for y in (200, 225):
+        for a, b in zip(xs, xs[1:]):
+            msp.add_line((a, y), (b, y))
+    for x in xs:
+        msp.add_line((x, 200), (x, 225))
+    msp.add_circle((247, 212.5), 3)
+    msp.add_circle((333, 212.5), 3)
+    rect(msp, 240, 100, 100, 25)        # another view
+    report = part_of(doc)
+    assert report.outline is None
+    plate = next(o for o in report.view_options if o.holes)
+    assert (round(plate.outline.width_mm), round(plate.outline.height_mm)) == (100, 25)
+    assert round(plate.outline.area_mm2) == 2500 and len(plate.holes) == 2
+    assert plate.problems == [] and plate.open_lines == []
+    assert len(plate.reference_lines) >= 2                   # the pads' edges: drawn
+    assert [(round(o.outline.width_mm), len(o.holes)) for o in report.view_options] \
+        == [(100, 0), (100, 2), (80, 0)]
 
 
 def test_a_plate_with_holes_is_not_taken_for_a_frame(drawing):
@@ -728,56 +776,3 @@ def test_a_plate_with_part_of_its_edge_drawn_twice_is_still_a_plate(drawing):
     msp.add_line((0, 0), (150, 0))
     report = part_of(doc)
     assert report.problems == [] and round(report.outline.width_mm) == 300
-
-
-def _letters(msp, x, y, h=10.0):
-    """ "AO" engraved and exported as lines: A's three strokes, O's loop."""
-    msp.add_line((x, y), (x + h / 2, y + h))
-    msp.add_line((x + h / 2, y + h), (x + h, y))
-    msp.add_line((x + h / 4, y + h / 2), (x + 3 * h / 4, y + h / 2))
-    msp.add_circle((x + 1.8 * h, y + h / 2), h / 2)
-
-
-def test_engraved_text_exported_as_lines_is_marked_not_cut(drawing):
-    doc, msp = drawing()
-    rect(msp, 0, 0, 300, 200)
-    msp.add_circle((250, 150), 10)                           # a real hole
-    _letters(msp, 50, 80)
-    report = part_of(doc)
-    assert report.problems == []
-    assert len(report.holes) == 1 and report.open_lines == []
-    assert len(report.engraving) == 3             # A (its strokes chain into two), O
-    assert report.reference_lines == []
-
-
-def test_a_real_gap_in_a_cut_out_is_still_a_problem(drawing):
-    doc, msp = drawing()
-    rect(msp, 0, 0, 300, 200)
-    msp.add_lwpolyline([(50, 50), (150, 50), (150, 120), (50, 120), (50, 52)])   # 2 mm open
-    report = part_of(doc)
-    assert report.problems and "aukko" in report.problems[0]
-
-
-def test_engraved_text_in_an_outline_font_is_marked_not_cut(drawing):
-    from ezdxf.addons import text2path
-
-    doc, msp = drawing()
-    rect(msp, 0, 0, 300, 200)
-    msp.add_circle((250, 150), 10)                           # a real hole
-    text = msp.add_text("PART 30300044", dxfattribs={"height": 8, "insert": (40, 90)})
-    for p in text2path.make_paths_from_entity(text):         # exploded to outlines
-        for sub in p.sub_paths():
-            msp.add_lwpolyline([(v.x, v.y) for v in sub.flattening(0.05)], close=True)
-    text.destroy()
-    report = part_of(doc)
-    assert report.problems == [] and len(report.holes) == 1
-    assert len(report.engraving) >= 12 and report.reference_lines == []   # counters too
-
-
-def test_a_row_of_holes_is_cut_not_text(drawing):
-    doc, msp = drawing()
-    rect(msp, 0, 0, 300, 200)
-    for x in range(40, 200, 12):
-        msp.add_circle((x, 100), 3)
-    report = part_of(doc)
-    assert report.problems == [] and len(report.holes) == 14

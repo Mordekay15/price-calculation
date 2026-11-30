@@ -1,6 +1,6 @@
 """The sidebar: one PDF upload slot routed to the right supplier, a status line
-per saved price list, the manual copper price and the work rates (see
-``view.work``). ``render`` returns the merged price data (copper always
+per saved price list and the manual copper price (the work rates are on the
+part cards, see ``view.work``). ``render`` returns the merged price data (copper always
 included)."""
 
 import streamlit as st
@@ -13,7 +13,6 @@ from core.pricing import (
     COPPER_PRICE_STEP,
     build_copper_section,
 )
-from view.work import render_rates as render_work_rates
 
 _PLACEHOLDER_SUPPLIER = "— Valitse toimittaja —"
 
@@ -21,8 +20,7 @@ _PLACEHOLDER_SUPPLIER = "— Valitse toimittaja —"
 # password-protected file). Without this guard the exception propagates out of
 # the sidebar and Streamlit replaces the whole page with a traceback.
 _UNREADABLE_PDF_MSG = (
-    "PDF:ää ei voitu lukea. Tiedosto voi olla vioittunut, keskeneräinen tai "
-    "salasanasuojattu. Tallenna hinnasto uudelleen PDF:ksi ja yritä uudestaan."
+    "Hinnastoa ei voi avata. Tallenna se uudelleen PDF:ksi ja yritä uudestaan."
 )
 
 # Session-state keys.
@@ -52,9 +50,6 @@ def render() -> dict:
 
         st.divider()
         copper_price_kg = _render_copper()
-
-        st.divider()
-        render_work_rates()
 
     merged.update(build_copper_section(copper_price_kg))
     return merged
@@ -90,7 +85,7 @@ def _render_uploader() -> None:
 
     if key is None:
         st.warning(
-            "Toimittajaa ei tunnistettu tästä PDF:stä. Valitse toimittaja itse."
+            "Toimittajaa ei tunnistettu. Valitse toimittaja."
         )
         key = _ask_supplier("manual_route")
         if key is None:
@@ -115,9 +110,7 @@ def _parse_and_save(
 
     if suppliers.is_empty(parsed):
         st.error(
-            f"**{supplier.label}**-jäsennys ei löytänyt yhtään riviä. "
-            "PDF saattaa olla toiselta toimittajalta tai sen rakenne on "
-            "muuttunut. Hintoja ei tallennettu."
+            f"Hinnastosta ei löytynyt hintoja ({supplier.label}). Tarkista toimittaja."
         )
         return
 

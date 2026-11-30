@@ -181,6 +181,7 @@ def dxf_page(n):
     from streamlit.testing.v1 import AppTest
 
     at = AppTest.from_file("dxf_page.py")
+    at.session_state["quote_batches"] = True    # Eräkoot on
     at.session_state["n"] = n
     return at.run()
 
@@ -276,15 +277,6 @@ def test_new_files_are_asked_about_on_the_first_new_card_only():
 def test_one_part_is_never_asked():
     at = fill_first_card(dxf_page(1))
     assert not any("samaa materiaalia" in m.value for m in at.markdown)
-
-
-def test_poista_kaikki_removes_every_card_and_its_settings():
-    assert "dxf_del_all" not in [b.key for b in dxf_page(1).button]   # one part: its own Poista
-    at = fill_first_card(dxf_page(2))
-    at.button(key="dxf_del_all").click().run()
-    assert not at.session_state["materials"]
-    assert "dxf_parts" not in at.session_state or not at.session_state["dxf_parts"]
-    assert not [k for k in at.session_state if k.startswith(("dxf_mat_", "dxf_q_"))]
 
 
 def test_a_margin_change_reprices_without_running_sparrow_again():
@@ -612,6 +604,71 @@ def test_a_zip_of_item_folders_becomes_one_card_per_folder():
     assert sorted(at.session_state["skipped"]) == ["100325.dxf.bak", "ITM-072558.prt.1"]
 
 
+def test_the_same_file_in_two_folders_is_kept_once():
+    import pytest
+    from streamlit.testing.v1 import AppTest
+
+    pytest.importorskip("OCP")
+
+    def page():
+        import io
+        import zipfile
+        from types import SimpleNamespace
+
+        import ezdxf
+        import streamlit as st
+        from reportlab.pdfgen import canvas
+
+        from tests.conftest import dxf_bytes
+        from tests.step_models import l_bracket, part_step
+        from view import bom, files
+        from view.dxf_files import card_docs, ingest, parts, sync
+
+        doc = ezdxf.new()
+        doc.header["$INSUNITS"] = 4
+        doc.modelspace().add_lwpolyline([(0, 0), (100, 0), (100, 50), (0, 50)], close=True)
+        pdf = io.BytesIO()
+        c = canvas.Canvas(pdf)
+        c.drawString(72, 720, "Drawing sheet")
+        c.save()
+        other = io.BytesIO()
+        c = canvas.Canvas(other)
+        c.drawString(72, 720, "Another revision")
+        c.save()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            dxf = dxf_bytes(doc)
+            zf.writestr("RFQ/100325.dxf", dxf)
+            zf.writestr("RFQ/kopio/100325.dxf", dxf)                # no second card
+            zf.writestr("RFQ/100325.pdf", pdf.getvalue())
+            zf.writestr("RFQ/kopio/100325.pdf", pdf.getvalue())     # the same file again
+            zf.writestr("RFQ/vanha/100325.pdf", other.getvalue())   # same name, not the same
+            model = part_step(l_bracket(), "100325")
+            zf.writestr("RFQ/100325.stp", model)
+            zf.writestr("RFQ/kopio/100325.stp", model)
+        if "done" not in st.session_state:
+            st.session_state["done"] = True
+            ingest([SimpleNamespace(file_id="z", name="RFQ.zip", getvalue=lambda: buf.getvalue())])
+            # The same PDF dropped loose as well.
+            ingest([SimpleNamespace(file_id="p", name="100325.pdf", getvalue=lambda: pdf.getvalue())])
+        st.session_state["cards"] = len(sync())
+        st.session_state["dxfs"] = len(files.of_kind("dxf"))
+        st.session_state["links"] = {c: [files.get(d).folder for d in ids]
+                                     for c, ids in card_docs().items()}
+        st.session_state["models"] = len(bom.models())
+        st.session_state["steps"] = [[m for m in p.members if bom.is_source(m)]
+                                     for p in parts().values()]
+
+    at = AppTest.from_function(page, default_timeout=60).run()
+    assert not at.exception
+    (folders,) = at.session_state["links"].values()
+    assert sorted(folders) == ["RFQ", "RFQ/vanha"]
+    assert at.session_state["models"] == 1
+    assert at.session_state["dxfs"] == 1 and at.session_state["cards"] == 1
+    assert [len(s) for s in at.session_state["steps"]] == [1]
+    assert at.session_state["dxf_dupes"][0] == ["100325.pdf"]   # the loose one, warned about
+
+
 def test_a_big_step_model_of_a_large_drop_is_read_when_asked(tmp_path):
     import io
     import zipfile
@@ -688,3 +745,93 @@ def test_nesting_angle_tiles_show_the_part_turned_and_greyed_when_off():
     assert "#2563eb" in along and "dashed" in across
     assert along != across
     assert orientation_svg(None, 0, True)   # the run row's sample part
+
+
+def test_the_part_is_chosen_on_a_sheet_and_stray_lines_are_marked_on_the_card():
+    from streamlit.testing.v1 import AppTest
+
+    def page():
+        from types import SimpleNamespace
+
+        import ezdxf
+        import streamlit as st
+
+        from tests.conftest import dxf_bytes, rect
+        from tests.test_dxf import _flat, _sheet
+        from view.dxf_files import cards, ingest
+        from view.dxf_tab import _render_part_cards
+
+        if not cards():
+            doc = ezdxf.new(setup=True)                  # a sheet, two possible parts
+            doc.header["$INSUNITS"] = 4
+            _sheet(doc.modelspace())
+            _flat(doc.modelspace())
+            _flat(doc.modelspace(), 240, 100)
+            sheet = dxf_bytes(doc)
+            doc = ezdxf.new(setup=True)                  # a plate with a stray line
+            doc.header["$INSUNITS"] = 4
+            rect(doc.modelspace(), 0, 0, 300, 200)
+            doc.modelspace().add_lwpolyline([(50, 50), (80, 50), (80, 90)])
+            plate = dxf_bytes(doc)
+            ingest([SimpleNamespace(file_id="s", name="DRW-1.dxf", getvalue=lambda: sheet),
+                    SimpleNamespace(file_id="p", name="plate.dxf", getvalue=lambda: plate)])
+        products = _render_part_cards(list(cards().items()), ["S235"],
+                                      {("2", "S235 | 1000x2000"): 900.0}, False)
+        st.session_state["priced"] = [(p.id, round(max(p.shape.size_mm)), p.source) for p in products]
+        st.session_state["states"] = [r["Tila"] for r in st.session_state["dxf_rows"].values()]
+
+    at = AppTest.from_function(page, default_timeout=30).run()
+    assert not at.exception
+    assert at.session_state["priced"] == []
+    assert at.session_state["states"] == ["⚠ valitse osa piirustuksesta",
+                                          "⛔ ei hinnoiteltavissa"]
+    assert not at.error or all("näkymää" not in e.value for e in at.error)
+
+    at.button(key="dxf_view_pick_s_1").click().run()         # the second view is the part
+    assert not at.exception
+    assert at.session_state["priced"] == [("s", 100, "s#1")]
+
+    at.session_state["dxf_notcut_p"] = [0]                   # the line is a drawing mark
+    at.run()
+    assert not at.exception
+    assert at.session_state["priced"] == [("s", 100, "s#1"), ("p", 300, "p")]
+
+    at.button(key="dxf_view_pick_s_none").click().run()      # the choice taken back
+    assert at.session_state["priced"] == [("p", 300, "p")]
+
+
+def test_the_outer_edge_of_a_self_crossing_outline_is_used_from_the_card():
+    from streamlit.testing.v1 import AppTest
+
+    def page():
+        from types import SimpleNamespace
+
+        import ezdxf
+        import streamlit as st
+
+        from tests.conftest import dxf_bytes
+        from view.dxf_files import cards, ingest
+        from view.dxf_tab import _render_part_cards
+
+        if not cards():
+            doc = ezdxf.new(setup=True)
+            doc.header["$INSUNITS"] = 4
+            doc.modelspace().add_lwpolyline(
+                [(0, 0), (300, 0), (300, 200), (0, 200), (0, 150), (-10, 160), (10, 170)],
+                close=True)
+            data = dxf_bytes(doc)
+            ingest([SimpleNamespace(file_id="p", name="plate.dxf", getvalue=lambda: data)])
+        products = _render_part_cards(list(cards().items()), ["S235"],
+                                      {("2", "S235 | 1000x2000"): 900.0}, False)
+        st.session_state["priced"] = [(p.id, round(p.width), p.source) for p in products]
+
+    at = AppTest.from_function(page, default_timeout=30).run()
+    assert not at.exception and at.session_state["priced"] == []
+    assert any("leikkaa itseään" in e.value for e in at.error)
+
+    at.button(key="dxf_view_edge_on_p").click().run()
+    assert not at.exception and not at.error
+    assert at.session_state["priced"] == [("p", 300, "p#edge")]
+
+    at.button(key="dxf_view_edge_off_p").click().run()       # taken back
+    assert at.session_state["priced"] == [] and at.error

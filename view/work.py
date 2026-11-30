@@ -1,6 +1,7 @@
-"""Work pricing in the UI: the shop's rates in the sidebar, the "Työvaiheet"
-inputs on every part card (both tabs), and each product's work cost with the
-per-sheet cutting minimum applied by group (see ``core.work``)."""
+"""Work pricing in the UI: the "Työvaiheet" inputs on every part card (both
+tabs), with every rate the part's work is priced at, and each product's work
+cost with the per-sheet cutting minimum (a nesting setting, see
+``view.common``) applied by group (see ``core.work``)."""
 
 from core.model import BoughtPart, Part, Product
 from core.pricing import parse_thickness_mm
@@ -25,57 +26,21 @@ from view.ui import st
 
 WORK_LABEL = "Työvaiheet"
 
-_RATE_KEYS = {          # WorkRates field -> sidebar widget key
-    "eur_per_hit":           "work_eur_per_hit",
-    "min_cut_eur_per_sheet": "work_min_cut",
-    "weld_m_per_h":          "work_weld_m_per_h",
-    "weld_eur_per_h":        "work_weld_eur_per_h",
-    "engrave_eur_per_m":     "work_engrave_eur_per_m",
-}
-_SETUP_KEYS = ("work_setup_1", "work_setup_2", "work_setup_3")
-RATE_KEYS = (*_RATE_KEYS.values(), *_SETUP_KEYS)    # the sidebar's, kept by "Tyhjennä kaikki"
+def min_cut_key(key_prefix: str) -> str:
+    """The nesting settings' "Leikkaus vähintään (€/levy)" of a tab."""
+    return f"{key_prefix}_min_cut"
 
 
-# ── Sidebar: the shop's rates ─────────────────────────────────────────────────
-
-def render_rates() -> None:
-    """The work rates, folded in the sidebar. Laser seconds and €/s come from
-    the speed table; everything here is a selling price (no margin)."""
+def current_rates(key_prefix: str | None = None) -> WorkRates:
+    """The rates over more than one card: the cutting minimum per sheet of
+    the tab ``key_prefix`` ("dxf" or "calc", its nesting settings; the
+    default without one) and the default setup by work steps."""
     d = WorkRates()
-    with st.expander("Työn hinnat"):
-        st.number_input("Levari, iskun hinta (€)", min_value=0.0, value=d.eur_per_hit,
-                        step=0.001, format="%.3f", key=_RATE_KEYS["eur_per_hit"])
-        st.number_input("Leikkaus vähintään (€/levy)", min_value=0.0,
-                        value=d.min_cut_eur_per_sheet, step=1.0,
-                        key=_RATE_KEYS["min_cut_eur_per_sheet"],
-                        help="Jos levyn osien leikkaus (laser tai levari) maksaa vähemmän, "
-                             "levyltä veloitetaan silti tämä.")
-        c1, c2 = st.columns(2)
-        c1.number_input("Hitsaus (m/h)", min_value=0.1, value=d.weld_m_per_h, step=0.1,
-                        key=_RATE_KEYS["weld_m_per_h"])
-        c2.number_input("Hitsaus (€/h)", min_value=0.0, value=d.weld_eur_per_h, step=5.0,
-                        key=_RATE_KEYS["weld_eur_per_h"])
-        st.number_input("Kaiverrus (€/m)", min_value=0.0, value=d.engrave_eur_per_m,
-                        step=0.05, key=_RATE_KEYS["engrave_eur_per_m"],
-                        help="Osaan kaiverretun tekstin hinta sen viivojen pituuden mukaan "
-                             "(laserilla merkitään, ei leikata).")
-        st.markdown("Asetus (€/erä) työvaiheiden mukaan",
-                    help="Asetuskustannus ei riipu kappalemäärästä. Työvaiheita ovat "
-                         "leikkaus, taivutus, kierteet, hitsaus ja alihankinta.")
-        for col, key, label, value in zip(st.columns(3), _SETUP_KEYS,
-                                          ("1 vaihe", "2 vaihetta", "3+ vaihetta"),
-                                          d.setup_eur):
-            col.number_input(label, min_value=0.0, value=value, step=5.0, key=key)
-
-
-def current_rates() -> WorkRates:
-    """The rates set in the sidebar (the defaults before it is drawn)."""
-    d = WorkRates()
-    ss = st.session_state
-    return WorkRates(
-        **{f: float(ss.get(k, getattr(d, f))) for f, k in _RATE_KEYS.items()},
-        setup_eur=tuple(float(ss.get(k, v)) for k, v in zip(_SETUP_KEYS, d.setup_eur)),
-    )
+    if key_prefix is None:
+        return d
+    value = st.session_state.get(min_cut_key(key_prefix))
+    return WorkRates(min_cut_eur_per_sheet=d.min_cut_eur_per_sheet if value is None
+                     else float(value))
 
 
 # ── Part card: Työvaiheet ─────────────────────────────────────────────────────
@@ -84,6 +49,10 @@ _METHODS = {LASER: "Laser", PUNCH: "Levari"}
 _AUTO_HELP = ("Kentän arvo on laskettu automaattisesti. Kirjoita oma arvo "
               "korvataksesi sen; tyhjennä kenttä palataksesi automaattiseen.")
 
+
+_SETUP_HELP = ("Kerran erää kohden, kappalemäärästä riippumatta. Oletus työvaiheiden "
+               "mukaan: 1 vaihe {:.0f} €, 2 vaihetta {:.0f} €, 3+ vaihetta {:.0f} €. "
+               "Työvaiheita ovat leikkaus, taivutus, kierteet, hitsaus ja alihankinta.")
 
 AUTO_SHOWN = "auto_inputs_shown"   # widget key -> the automatic value it last held
 
@@ -107,12 +76,12 @@ def auto_input(col, label: str, key: str, auto: float | None, *, step: float,
 
 
 def render_work_inputs(key: str, *, material: str | None, thickness: str | None,
-                       qty: int, cut_length_m: float, engrave_m: float = 0.0, bends: int = 0,
+                       qty: int, cut_length_m: float, bends: int = 0,
                        threads: int = 0, fasteners: int = 0,
                        bought: tuple[Part, list[tuple[str, int]], str] | None = None,
                        in_assembly: bool = False) -> WorkInputs:
     """The card's "Työvaiheet": cutting, bends, threads, fasteners,
-    welding, subcontracting and setup. ``cut_length_m``, ``engrave_m``, ``bends``,
+    welding, subcontracting and setup. ``cut_length_m``, ``bends``,
     ``threads`` and ``fasteners`` are what the drawing gives (the defaults,
     overwritable); the laser speed comes from the table. ``key`` makes the
     widget keys unique per card. ``bought`` (the DXF tab: the card's Part, the
@@ -142,22 +111,19 @@ def render_work_inputs(key: str, *, material: str | None, thickness: str | None,
             if s_per_m is not None and eur_per_s is not None:
                 laser = LaserSpeed(s_per_m, eur_per_s)
             elif material and thickness_mm is not None:
-                st.warning(f"Laserin leikkausaikaa ei ole taulukossa: "
-                           f"{laser_family(material)[0]} {thickness} mm. Anna aika (s/m).")
+                st.warning(f"Leikkausaika puuttuu ({laser_family(material)[0]} "
+                           f"{thickness} mm). Anna aika (s/m).")
             # Typed, the punch hits let the card compare the two methods.
             c = st.columns(4)
-            if engrave_m:
-                engrave_m = auto_input(c[1], "Kaiverrus (m/kpl)", f"work_engrave_{key}",
-                                       engrave_m, step=0.01, fmt="%.3f",
-                                       help="Osaan kaiverretun tekstin viivat. Hinta "
-                                            "Työn hinnoista (€/m).")
             hits = int(c[0].number_input(
                 "Levarin iskut (vertailuun)", min_value=0, value=0, step=1,
                 key=f"work_hits_{key}",
                 help="Jos annat iskujen määrän, kortti kertoo, olisiko levari halvempi."))
+            eur_per_hit = _hit_price(c[1], key)
         else:
             hits = int(c[1].number_input("Iskuja (kpl/osa)", min_value=0, value=0, step=1,
                                          key=f"work_hits_{key}"))
+            eur_per_hit = _hit_price(c[2], key)
             # The laser's price for the comparison, from the table.
             if table is not None:
                 laser = LaserSpeed(table.s_per_m, table.eur_per_s)
@@ -187,31 +153,37 @@ def render_work_inputs(key: str, *, material: str | None, thickness: str | None,
                                                value=FASTENER_INSERT_EUR, step=0.05,
                                                key=f"work_insert_eur_{key}",
                                                help="Yhden kiinnikkeen asennus (puristus).")
-            weld_col = c[3]
         else:                   # the DXF tab: the part's own Ostetut osat
             bought_parts = render_part_bought(*bought, material=material)
             n_fasteners = sum(b.qty for b in bought_parts)
             eur_per_fastener, eur_per_insert = 0.0, 0.0
-            weld_col = None if in_assembly else st.columns(4)[0]
         # A card in an assembly is welded there (the assembly's Hitsaus).
-        weld_m = 0.0 if in_assembly or weld_col is None else weld_col.number_input(
-            "Hitsaus (m/kpl)", min_value=0.0, value=0.0, step=0.1, key=f"work_weld_{key}")
+        weld_m, weld_m_per_h, weld_eur_per_h = 0.0, _WELD_M_PER_H, _WELD_EUR_PER_H
+        if not in_assembly:
+            c = st.columns(4)
+            weld_m = c[0].number_input("Hitsaus (m/kpl)", min_value=0.0, value=0.0,
+                                       step=0.1, key=f"work_weld_{key}")
+            weld_m_per_h = c[1].number_input("Hitsausnopeus (m/h)", min_value=0.1,
+                                             value=_WELD_M_PER_H, step=0.1,
+                                             key=f"work_weld_mph_{key}")
+            weld_eur_per_h = c[2].number_input("Hitsaus (€/h)", min_value=0.0,
+                                               value=_WELD_EUR_PER_H, step=5.0,
+                                               key=f"work_weld_eph_{key}")
 
         c = st.columns(4)
         subcontract = c[0].number_input("Alihankinta (€/kpl)", min_value=0.0, value=0.0,
                                         step=0.5, key=f"work_sub_{key}",
                                         help="Esim. anodisointi tai sinkitys.")
-        inputs = WorkInputs(method=method, cut_length_m=cut_length_m,
-                            engrave_m=(engrave_m or 0.0) if method == LASER else 0.0,
-                            laser=laser, hits=hits,
-                            bends=n_bends, eur_per_bend=eur_per_bend, threads=n_threads,
+        inputs = WorkInputs(method=method, cut_length_m=cut_length_m, laser=laser, hits=hits,
+                            eur_per_hit=eur_per_hit, bends=n_bends, eur_per_bend=eur_per_bend, threads=n_threads,
                             eur_per_thread=eur_per_thread, fasteners=n_fasteners,
                             eur_per_fastener=eur_per_fastener,
                             eur_per_insert=eur_per_insert, bought=bought_parts,
-                            weld_m=weld_m, subcontract_eur=subcontract)
+                            weld_m=weld_m, weld_m_per_h=weld_m_per_h,
+                            weld_eur_per_h=weld_eur_per_h, subcontract_eur=subcontract)
         setup = auto_input(c[1], "Asetus (€/erä)", f"work_setup_{key}",
                       default_setup(inputs, rates), step=5.0, fmt="%.0f",
-                      help="Oletus työvaiheiden määrän mukaan (sivupalkin Työn hinnat).")
+                      help=_SETUP_HELP.format(*WorkRates().setup_eur))
         inputs = WorkInputs(**{**inputs.__dict__, "setup_eur": setup})
 
     cheaper = cheaper_method(inputs, rates)
@@ -224,6 +196,16 @@ def render_work_inputs(key: str, *, material: str | None, thickness: str | None,
         st.caption(f":green[{_METHODS[method]} olisi halvempi: "
                    f"{saving:.2f} €/kpl vähemmän leikkausta.]")
     return inputs
+
+
+_DEFAULTS = WorkInputs()
+_WELD_M_PER_H, _WELD_EUR_PER_H = _DEFAULTS.weld_m_per_h, _DEFAULTS.weld_eur_per_h
+
+
+def _hit_price(col, key: str) -> float:
+    """The card's "€ / isku": one levari hit."""
+    return col.number_input("€ / isku", min_value=0.0, value=_DEFAULTS.eur_per_hit,
+                            step=0.001, format="%.3f", key=f"work_hit_eur_{key}")
 
 
 def render_part_bought(part, lines: list[tuple[str, int]], source: str, *,
@@ -258,8 +240,6 @@ def _card_summary(inp: WorkInputs, cost: WorkCost) -> str:
     elif inp.laser is not None:
         bits.append(f"laser {inp.cut_length_m:.2f} m × {inp.laser.s_per_m:g} s/m "
                     f"= {cost.cut_seconds:.0f} s")
-    if inp.engrave_m:
-        bits.append(f"kaiverrus {inp.engrave_m:.2f} m {cost.engraving:.2f} €")
     if inp.bends:
         bits.append("1 taivutus" if inp.bends == 1 else f"{inp.bends} taivutusta")
     if inp.threads:
@@ -279,10 +259,11 @@ def _card_summary(inp: WorkInputs, cost: WorkCost) -> str:
 # ── Costs for the pieces summary ──────────────────────────────────────────────
 
 def work_costs(products: list[Product], groups: dict[tuple, list[Product]],
-               sheets: dict[tuple, int]) -> dict[str, WorkCost]:
+               sheets: dict[tuple, int], key_prefix: str) -> dict[str, WorkCost]:
     """Each product's work cost by id, the cutting raised to the per-sheet
-    minimum over its group's sheets (groups not yet calculated get none)."""
-    rates = current_rates()
+    minimum of the tab ``key_prefix`` over its group's sheets (groups not yet
+    calculated get none)."""
+    rates = current_rates(key_prefix)
     out = {p.id: work_cost(p.work, p.qty, rates) for p in products if p.work is not None}
     for key, prods in groups.items():
         ids = [p.id for p in prods if p.id in out]

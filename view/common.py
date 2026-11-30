@@ -13,10 +13,11 @@ from core.pricing import (
 )
 from core.cutting_stock import have_solver
 from core.sheet_cost import EdgeGaps, piece_costs
-from core.work import WorkCost
+from core.work import WorkCost, WorkRates
 from core.model import Product
 from view.drawing import edge_gaps_svg
 from view.ui import st
+from view.work import min_cut_key
 
 
 def materials_with_copper(lookup: dict) -> list[str]:
@@ -160,9 +161,9 @@ class SheetSettings:
 
 
 _NEST_HELP = (
-    "Yhdistettynä saman materiaalin ja paksuuden tuotteet sijoitellaan "
-    "samoille levyille (sekanestaus). Erikseen-vaihtoehdolla kullekin "
-    "tuotteelle lasketaan oma levytarpeensa."
+    "Pois (oletus): saman materiaalin ja paksuuden tuotteet sijoitellaan "
+    "samoille levyille (sekanestaus). Päällä: kullekin tuotteelle lasketaan "
+    "oma levytarpeensa."
 )
 _RANKAVALI_HELP = (
     "Kappaleiden välinen rankaväli (leikkausvara): vierekkäiset kappaleet "
@@ -178,27 +179,28 @@ _EDGES_HELP = (
 
 
 def _render_main_settings(*, key_prefix: str, separate_label: str) -> tuple[float, str]:
-    """The settings every quote touches, in one row: margin and "Sijoittelutapa".
+    """The settings every quote touches, in one row: margin and the switch
+    for calculating each part separately (off: same materials share sheets).
 
     Returns ``(margin_pct, nest_mode)``; ``nest_mode`` is "combined" or
     "separate".
     """
-    c1, c2 = st.columns([1, 3])
+    c1, c_min, c2 = st.columns([1, 1, 2], vertical_alignment="bottom")
     margin_pct = c1.number_input(
         "Materiaalin kate (%)", min_value=0.0, value=15.0, step=0.5,
         key=f"{key_prefix}_margin_pct",
     )
-    nest_mode = c2.radio(
-        "Sijoittelutapa",
-        options=("combined", "separate"),
-        format_func=lambda v: {
-            "combined": "Yhdistä samat materiaalit samalle levylle",
-            "separate": separate_label,
-        }[v],
-        horizontal=True,
-        key=f"{key_prefix}_nest_mode",
-        help=_NEST_HELP,
-    )
+    # Per sheet, over every part cut from it: here, not on a card.
+    c_min.number_input("Leikkaus vähintään (€/levy)", min_value=0.0,
+                       value=WorkRates().min_cut_eur_per_sheet, step=1.0,
+                       key=min_cut_key(key_prefix),
+                       help="Jos levyn osien leikkaus (laser tai levari) maksaa vähemmän, "
+                            "levyltä veloitetaan silti tämä. Jaetaan levyn osille.")
+    # A switch, off by default: parts of the same material share sheets
+    # unless each is to be calculated on its own.
+    separate = c2.toggle(separate_label, key=f"{key_prefix}_nest_separate",
+                         help=_NEST_HELP)
+    nest_mode = "separate" if separate else "combined"
     return margin_pct, nest_mode
 
 
@@ -252,10 +254,7 @@ def render_groups(groups: dict[tuple, list[Product]], render_one):
     if not have_solver():
         # Without it the fewest-sheets and mixed-size plans silently vanish
         # and an old, worse plan is shown: say so.
-        st.warning("Levysuunnitelmien optimointi ei ole käytössä: Python-paketti **scipy** "
-                   "puuttuu. Asenna se (`pip install -r requirements.txt`) ja käynnistä "
-                   "sovellus uudelleen — muuten näytetään vain levy kerrallaan täytetyt "
-                   "suunnitelmat.")
+        st.warning("Levyjen yhdistely ei ole käytössä, joten levyt täytetään yksi kerrallaan.")
     prices: dict[str, float] = {}
     sheets: dict[tuple, int] = {}
     totals: dict[tuple, float] = {}

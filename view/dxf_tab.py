@@ -21,7 +21,7 @@ from core.items import LINKED_BY, NO_BLANK, confirm_unit
 from core.model import FlatShape, Part, Product
 from core.pricing import build_lookup
 from core.sheet_cost import is_ready
-from view import assemblies, attachments, bom
+from view import assemblies, attachments, bom, fixes
 from view.common import (
     materials_with_copper,
     render_material_thickness,
@@ -41,13 +41,13 @@ from view.dxf_files import (
     card_texts,
     empty_cards,
     evict,
-    evict_all,
     fill_material,
     folder_of,
     material_keys,
     model_bends,
     render_drop_area,
     render_waiting,
+    shape_of,
     source_cards,
     sync,
     sync_assemblies,
@@ -61,10 +61,10 @@ from view.dxf_nesting import (
     render_nesting,
     render_nesting_angles,
 )
-from view.quote import current_sizes
+from view.quote import BATCHES_KEY, current_sizes, per_card
 from view.ui import headless, is_headless, keep, st
 from view.undo import render_undo, undoable
-from view.work import RATE_KEYS, auto_input, render_work_inputs
+from view.work import auto_input, render_work_inputs
 
 BOM, NESTING, PRICING = "1 · Osat ja tiedostot", "2 · Nestaus", "3 · Hinnoittelu"
 SCREENS = (BOM, NESTING, PRICING)
@@ -147,18 +147,17 @@ def _render_next(screen: str) -> None:
                    on_click=_go, args=(SCREENS[at + 1],), width="stretch")
 
 
-# Kept by "Tyhjennä kaikki": the sidebar (price lists, copper, work rates),
-# the open menu, and the drop area's counter (its old files must not return).
-_KEPT = ("upload_", "copper_", "manual_route", "menu", "dxf_inbox")
+# Kept by "Tyhjennä kaikki": the sidebar (price lists, copper),
+# the open menu, the Eräkoot switch, and the drop area's counter (its old files must not return).
+_KEPT = ("upload_", "copper_", "manual_route", "menu", "dxf_inbox", BATCHES_KEY)
 
 
 def clear_all() -> None:
     """Everything of the quote at once: the files, the cards, the nesting, the
     batch sizes and the calculator (and any "Kumoa" still offered)."""
     ss = st.session_state
-    keep = set(RATE_KEYS)
     for key in [k for k in ss.keys() if isinstance(k, str)]:
-        if key not in keep and not key.startswith(_KEPT):
+        if not key.startswith(_KEPT):
             del ss[key]
     ss["dxf_inbox"] = ss.get("dxf_inbox", 0) + 1      # a fresh, empty drop area
     ss[MENU] = BOM
@@ -221,7 +220,7 @@ def _render_status(screen: str, nest: NestState, priced: bool) -> None:
             return ":green[valmis]" if nest.groups else ":gray[odottaa osia]"
         return ":green[hinta valmis]" if priced else ":gray[odottaa nestausta]"
 
-    flow = st.container(border=True)
+    flow = st.container(border=True, key="dxf_flow")
     with flow:
         flow.markdown("  →  ".join(
             (f"**{s}**" if s == screen else s) + " " + state(s) for s in SCREENS),
@@ -242,16 +241,10 @@ def _render_part_cards(parts, materials: list[str], lookup: dict,
     ss = st.session_state
     rows: dict[str, dict] = {}
     ss[_ROWS] = rows                            # filled by the cards below
-    title, view_col, _gap, clear = st.columns([3, 2, 3, 2], vertical_alignment="center")
+    title, view_col, _gap = st.columns([3, 2, 5], vertical_alignment="center")
     title.markdown("**Osat**")
     view = view_col.segmented_control("Näkymä", (CARDS, TABLE), default=CARDS, key=_VIEW,
                                       label_visibility="collapsed") or CARDS
-    if len(parts) > 1:
-        # Behind a popover: one stray click shouldn't drop every card's setup.
-        with clear.popover("Poista kaikki", width="stretch"):
-            st.button(f"Kyllä, poista kaikki {len(parts)} osaa", key="dxf_del_all",
-                      type="primary",
-                      on_click=undoable(evict_all, f"kaikki {len(parts)} osaa"))
     table_slot = st.container() if view == TABLE else None
     drawing_of = assemblies.drawings()          # assembly id: its drawing's card
     card_of = source_cards()
@@ -303,9 +296,7 @@ def _render_part_cards(parts, materials: list[str], lookup: dict,
             st.caption(f"#{i + 1} · {parts[i][1].name}: kortti on toisessa kokoonpanossa.")
         draw([i for i in mine if i not in products], f"{_PAGE}_{aid}")
 
-    assemblies.render(card_of, draw_assembly, evict,
-                      {fid: f"#{i + 1} · {part.name}" for i, (fid, part) in enumerate(parts)
-                       if fid not in drawing_of.values()})
+    assemblies.render(card_of, draw_assembly, evict)
     for idx, (fid, shape) in enumerate(parts):
         rows.setdefault(fid, {"#": idx + 1, "Osa": shape.name, "Tila": _DRAWING})
     ss[_ISSUES] = {fid: r["Tila"] for fid, r in rows.items()
@@ -440,6 +431,13 @@ def _render_part_config(
                     bom.render_card_model(fid, [s for s in item.members if bom.is_source(s)])
             render_waiting(list(doc_ids))
 
+        # A drawing the reader couldn't read on its own, fixed by hand: the
+        # part chosen on its sheet, lines inside the part marked as not cut.
+        if fixes.apply_not_cut(shape) and not is_headless():
+            st.rerun()          # scored and drawn again without the lines
+        sheet = fixes.view_source(shape, item, shape_of)
+        if sheet is not None:
+            fixes.render_view_picker(sheet)
         preview_col, input_col = st.columns([1, 3])
         if item is not None and not any(c.valid for c in item.scores.values()) and any(
                 c.note == NO_BLANK for c in item.scores.values()):
@@ -453,7 +451,10 @@ def _render_part_config(
             _row(fid, idx, shape, _DRAWING)
             return None
         with input_col:
-            size = _checked_size(fid, shape, hdr[1], _unit_reason(shape, item, doc_ids))
+            size = _checked_size(fid, shape, hdr[1], _unit_reason(shape, item, doc_ids),
+                                 choose=sheet is not None and sheet.views.picked is None)
+            fixes.render_not_cut(shape)
+            fixes.render_outer_edge(shape)
         if not is_headless():
             with preview_col:
                 _render_preview(shape, model_bends(fid, shape, item))
@@ -462,7 +463,10 @@ def _render_part_config(
                                help="Painomuodot (esim. kidukset) STEP-mallissa: niitä ei "
                                     "lasketa taivutuksiksi.")
         if size is None:
-            _row(fid, idx, shape, f"{_PROBLEM} ei hinnoiteltavissa" if shape.problems
+            _row(fid, idx, shape,
+                 f"{_OPEN} valitse osa piirustuksesta" if sheet is not None
+                 and sheet.views.picked is None
+                 else f"{_PROBLEM} ei hinnoiteltavissa" if shape.problems
                  else f"{_OPEN} vahvista mittayksikkö")
             return None
         with input_col:
@@ -472,7 +476,6 @@ def _render_part_config(
                 _offer_same_material(fid, idx, material, thickness, fill)
             work = render_work_inputs(fid, material=material, thickness=thickness, qty=qty,
                                       cut_length_m=shape.cut_length_mm / 1000,
-                                      engrave_m=shape.engraving_length_mm / 1000,
                                       bends=card_bends(shape, item), threads=shape.threads,
                                       bought=(item, *card_fastener_lines(fid, item,
                                                                          list(doc_ids))),
@@ -490,7 +493,10 @@ def _render_part_config(
 
     return Product(fid, item.material.value, item.thickness.value, size[0], size[1],
                    item.qty.value, item.work, name=shape.name, shape=shape, angles=angles,
-                   source=item.chosen)
+                   # What was fixed by hand is part of what is nested.
+                   source=item.chosen
+                   + (f"#{shape.views.picked}" if shape.views is not None else "")
+                   + ("#edge" if shape.drawn_rings is not None else ""))
 
 
 def _render_preview(shape: FlatShape, bends: list | None = None) -> None:
@@ -505,19 +511,11 @@ def _render_preview(shape: FlatShape, bends: list | None = None) -> None:
     if slits:
         st.caption(f"{slits} rakoa", help="Suorat leikkaukset osan sisällä ovat mukana "
                                          "leikkuupituudessa.")
-    if shape.engraving:
-        st.caption(f":violet[Kaiverrus {shape.engraving_length_mm / 1000:.2f} m]",
-                   help="Osaan kaiverrettu teksti: laserilla merkitään, ei leikata. Se on "
-                        "tuotannon DXF:ssä omalla ENGRAVE-tasollaan.")
     if shape.drawn_blank_mm:
         st.caption(f":orange[Aihion leveys avattu profiilista "
                    f"(piirustuksessa {shape.drawn_blank_mm:.1f} mm)]",
                    help="Piirustuksen aihio ei vastaa sen profiilia, joten leveys on "
                         "laskettu profiilin poikkileikkauksesta (K = 0,44).")
-    if shape.outside_count:
-        st.caption(f"{shape.outside_count} kuviota ohitettu",
-                   help="Osan ulkopuolella olevat kuviot (esim. lisäkuvat tai irralliset "
-                        "viivat) eivät ole osaa, eikä niitä näytetä esikatselussa.")
 
 
 def _unit_reason(shape: FlatShape, item: Part | None, doc_ids) -> str | None:
@@ -531,16 +529,18 @@ def _unit_reason(shape: FlatShape, item: Part | None, doc_ids) -> str | None:
 
 
 def _checked_size(fid: str, shape: FlatShape, badge,
-                  confirmed: str | None = None) -> tuple | None:
+                  confirmed: str | None = None, choose: bool = False) -> tuple | None:
     """The part's ``(width, height)`` in mm, or None (with the reason shown)
     while it can't be priced. ``badge`` is the card header's status slot;
-    ``confirmed`` why a guessed unit is right (see ``core.items.confirm_unit``)."""
+    ``confirmed`` why a guessed unit is right (see ``core.items.confirm_unit``);
+    ``choose``: the part is still to be chosen on the drawing sheet (said
+    above, with the sheet)."""
+    if choose:
+        badge.markdown(":orange[valitse osa]")
+        return None
     if shape.problems:
         badge.markdown(":red[ei hinnoiteltavissa]")
-        st.error(
-            "**Tätä osaa ei voi vielä hinnoitella:**\n\n"
-            + "\n".join(f"- {p}" for p in shape.problems)
-        )
+        st.error("\n\n".join(shape.problems))
         return None
 
     width, height = (round(v, 1) for v in shape.size_mm)
@@ -555,11 +555,7 @@ def _checked_size(fid: str, shape: FlatShape, badge,
         note = st.empty()
         if not st.checkbox(f"Koko {width:g} × {height:g} mm on oikein",
                            key=f"dxf_unit_ok_{fid}"):
-            note.warning(
-                "Piirustuksesta puuttuu mittayksikkö. Oletimme yksiköksi "
-                f"**{shape.unit_label}**, jolloin osan koko on "
-                f"**{width:g} × {height:g} mm**. Tarkista mitat piirustuksesta."
-            )
+            note.warning("Mittayksikkö puuttuu. Tarkista, että koko on oikein.")
             badge.markdown(":orange[vahvista yksikkö]")
             return None
 
@@ -601,18 +597,27 @@ def _render_part_inputs(fid: str, materials: list[str], lookup: dict,
     p.material.set(material)
     p.thickness.set(thickness)
     if not note and not material and (check := p.material.conflict):
-        st.warning(f"Piirustukset eivät ole yksimielisiä materiaalista ({check}). "
-                   "Valitse materiaali itse.")
+        st.warning(f"Piirustuksissa on eri materiaaleja ({check}). Valitse materiaali.")
     batch = max(current_sizes())
     if in_bom and not per_assembly:
         auto, why = in_bom[0], f"BOM: {in_bom[0]} kpl ({', '.join(in_bom[1])})"
+    elif per_card():
+        auto = max(per_assembly, 1)
+        why = f"{per_assembly} kpl / kokoonpano" if per_assembly else "1 kpl"
     else:
         auto = max(per_assembly, 1) * batch
         why = ((f"{per_assembly} kpl / kokoonpano × " if per_assembly else "")
                + f"suurin eräkoko {batch} (Eräkoot, sivun ylälaidassa)")
-    col = st.columns(2)[0]
-    qty = max(int(auto_input(col, "Määrä (kpl)", f"dxf_q_{fid}", auto, step=1.0, fmt="%.0f",
-                             help="Levyt nestataan tälle määrälle. Oletus: " + why + ".")), 1)
+    if per_card():
+        # The card's Määrä is what is priced (the Eräkoot switch off).
+        col = st.columns(2)[0]
+        qty = max(int(auto_input(col, "Määrä (kpl)", f"dxf_q_{fid}", auto, step=1.0,
+                                 fmt="%.0f", help="Osa hinnoitellaan ja levyt nestataan "
+                                                  "tälle määrälle. Oletus: " + why + ".")), 1)
+    else:
+        # Eräkoot at the top: no Määrä on the card, the parts are nested at
+        # the largest batch size (or the BOM's quantity).
+        qty = max(int(auto), 1)
     p.qty.auto, p.qty.source = int(auto), why
     p.qty.set(qty)
     return material, thickness, qty

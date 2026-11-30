@@ -59,6 +59,7 @@ class InputFile:
     folder: str = ""                            # path inside the ZIP, "" when dropped alone
     size_bytes: int = 0
     status: str = "read"                        # read | failed | waiting
+    digest: str = ""                            # SHA-1 of the bytes, to skip a file dropped twice
 
 
 # ── 2 · Readers' own records ──────────────────────────────────────────────────
@@ -103,7 +104,6 @@ class FlatShape:
     holes: list[list[Point]] = field(default_factory=list)
     open_cuts: list[list[Point]] = field(default_factory=list)
     markings: list[list[Point]] = field(default_factory=list)   # drawn, never cut
-    engraving: list[list[Point]] = field(default_factory=list)  # text, lasered not cut
     bends: list[FlatBend] = field(default_factory=list)
     threads: int = 0
     outside_count: int = 0                      # shapes outside the part on its drawing
@@ -113,6 +113,17 @@ class FlatShape:
     unit_label: str = "mm"                      # the drawing's unit
     unit_guessed: bool = False                  # the file didn't say its unit
     drawn_blank_mm: float = 0.0                 # a profile's blank as drawn, when unfolded
+    # A drawing sheet whose part the reader couldn't tell among its views:
+    # the views to choose from by hand (see ``core.fixes``).
+    views: ViewChoice | None = field(default=None, repr=False, compare=False)
+    # The lines inside the part that close into no outline, as read, and
+    # which of them the user said are drawing marks, not cuts (``core.fixes``).
+    unclosed: list[list[Point]] | None = field(default=None, repr=False, compare=False)
+    not_cut: frozenset[int] = frozenset()
+    # The outline and holes as drawn, while the user has the outer edge of
+    # the ones that cross themselves used instead (``core.fixes``).
+    drawn_rings: tuple[list[Point], list[list[Point]]] | None = field(
+        default=None, repr=False, compare=False)
 
     @property
     def size_mm(self) -> tuple[float, float]:
@@ -134,11 +145,19 @@ class FlatShape:
                     for c in (self.outline, *self.holes))
                 + sum(length(c) for c in self.open_cuts))
 
-    @property
-    def engraving_length_mm(self) -> float:
-        """The engraved text's strokes and outlines, as the laser runs them."""
-        return sum(length(c) for c in self.engraving)
 
+
+@dataclass
+class ViewChoice:
+    """A drawing sheet's views, for choosing the part by hand: the sheet's
+    lines, each view's outline as it lies on the sheet and the part built
+    from it, the one chosen and the shape as it was read (without a part)."""
+
+    sheet: list[list[Point]]
+    outlines: list[list[Point]]
+    options: list[FlatShape]
+    unread: FlatShape | None = None
+    picked: int | None = None
 
 
 @dataclass(frozen=True)
@@ -281,6 +300,8 @@ class AssemblyWork:
 
     fit_min: float = 0.0                        # fitting, minutes per assembly
     weld_m: float = 0.0                         # welding, metres per assembly
+    weld_m_per_h: float = 1.5                   # welding speed
+    weld_eur_per_h: float = 60.0                # welding, € per hour
     setup_min: float = 0.0                      # minutes per batch
     eur_per_h: float = 0.0                      # fitting and setup
     other_eur: float = 0.0                      # per assembly (packing, painting the whole…)
@@ -289,14 +310,14 @@ class AssemblyWork:
 @dataclass
 class Assembly:
     """One per part number, however many files describe it: a STEP model of
-    several bodies, an assembly drawing, or parts joined by hand. It goes
+    several bodies or an assembly drawing. It goes
     when none of them is left (``described``).
 
     ``parts`` are its cards × kpl / kokoonpano, a part sitting in one place
     (one in a subassembly is not also in its parent), ``children`` its
     subassemblies × kpl; ``core.assemblies`` prices them."""
 
-    id: str                                     # its part number, or "hand:…"
+    id: str                                     # its part number
     name: str
     parts: dict[str, int] = field(default_factory=dict)       # card id → kpl
     bought: list[BoughtPart] = field(default_factory=list)
@@ -305,17 +326,16 @@ class Assembly:
     # Where it comes from:
     step_file: str | None = None                # the STEP model's file id
     members: dict[str, int] = field(default_factory=dict)     # source id → kpl: the
-    #   model's sheet bodies, or the cards joined by hand
+    #   model's sheet bodies
     step_bought: list[str] = field(default_factory=list)      # the model's bodies in bought
     drawing: str | None = None                  # the card of its assembly drawing
     drawn: dict[str, int] = field(default_factory=dict)       # card id → kpl it calls out
     awaited: list[str] = field(default_factory=list)          # called out, not dropped
     fasteners_read: bool = False                # its drawing's notes are in bought
-    by_hand: bool = False
 
     @property
     def described(self) -> bool:
-        return bool(self.step_file or self.drawing or self.by_hand)
+        return bool(self.step_file or self.drawing)
 
 
 # ── 5 · Nesting and price ───────────────────────────────────────────────────

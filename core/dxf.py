@@ -168,7 +168,6 @@ class DxfReport:
     # drawn on the card and the layout, never cut.
     reference_lines: list[list[Point]] = field(default_factory=list)
     open_lines: list[list[Point]] = field(default_factory=list)   # inside the part
-    engraving: list[list[Point]] = field(default_factory=list)    # text, lasered not cut
     dropped: list[list[Point]] = field(default_factory=list)      # outside the part
     dropped_more: int = 0      # shapes outside the part not kept (see _trim_dropped)
     # Why this part cannot be priced (empty = it can).
@@ -179,6 +178,12 @@ class DxfReport:
     # A profile drawing's blank as the customer drew it, when its width was
     # replaced by the cross-section unfolded (0: not replaced).
     drawn_blank_mm: float = 0.0
+    # A drawing sheet whose part can't be told among its views: the part
+    # built from each of the biggest views, for the user to choose from on
+    # the card (see ``_pick_view``), and on each of them its outline as it
+    # lies on the sheet (``dropped`` is the sheet's lines then).
+    view_options: list["DxfReport"] = field(default_factory=list)
+    on_sheet: list[Point] = field(default_factory=list)
 
     @property
     def dropped_count(self) -> int:
@@ -273,7 +278,7 @@ class DxfFile:
 
         top = [c for c in contours if c.closed and c.depth == 0 and len(c.points) >= 3]
         if not top:
-            report.problems.append("Valituilta tasoilta ei löytynyt suljettua ääriviivaa.")
+            report.problems.append(NO_OUTLINE)
             report.dropped = [c.points for c in contours]
             _trim_dropped(report)
             return report
@@ -318,13 +323,89 @@ class DxfFile:
         if view is None and views is not None:
             view = _pick_view(views, self.bend_notes, last=True)
             if view is None:
-                report.problems.append(
-                    f"Piirustuksessa on {len(views)} näkymää, eikä mikään niistä erotu "
-                    "osan aihioksi (ei taivutusmerkintää eikä -viivoja). Lataa osan "
-                    "aukikeritty DXF.")
+                report.view_options = self._view_options(main, views, contours, reference)
+                report.problems.append(views_problem(len(views), bool(report.view_options)))
                 report.dropped = [c.points for c in contours]
                 _trim_dropped(report)
                 return report
+        return self._built(report, main, view, section, contours, reference)
+
+    def _view_options(self, frame: Contour, views: list[_View], contours: list[Contour],
+                      reference: list[_Piece]) -> list[DxfReport]:
+        """The part built from each of a sheet's biggest views, biggest
+        first, for the user to choose from. A view is everything its lines
+        enclose, taken by its outer edge (``_part_of_lines``): its outline
+        often closes into no single ring, because other lines run into it,
+        and its biggest ring is then only one of its holes. The title
+        block's cells (no view in them) and views too small to be a part
+        (a symbol) are left out."""
+        box = bbox(frame.points)
+        lines = [c for c in contours if c is not frame]
+        marks = [representative_point(v.outline.points) for v in views]
+        # The "frame" is the sheet's frame when the views are drawn in it;
+        # with the sheet's own frame on a layer that isn't cut, it is only
+        # the biggest view.
+        if sum(_box_in(bbox(c.points), box) for c in lines) >= 0.9 * len(lines):
+            lines = [c for c in lines if _box_in(bbox(c.points), box)
+                     and bbox_wh(c.points)[0] * bbox_wh(c.points)[1] < 0.5 * frame.area_mm2]
+        else:
+            lines.append(frame)
+            marks.append(representative_point(frame.points))
+        found = []
+        for edge in _outer_edges([(c.points, c.closed) for c in lines]):
+            w, h = bbox_wh(edge)
+            if min(w, h) < _VIEW_OPTION_MIN_MM or not any(point_in_polygon(m, edge)
+                                                         for m in marks):
+                continue
+            found.append((w * h, edge))
+        found.sort(key=lambda f: -f[0])
+        options = []
+        for size, edge in found[:_VIEW_OPTIONS]:
+            if size < _VIEW_OPTION_OF_BIGGEST * found[0][0]:
+                break
+            span = bbox(edge)
+            inside = [(c.points, c.closed) for c in lines
+                      if _box_in(bbox(c.points), span, _JOIN_TOL_MM)]
+            option = self._part_of_lines(frame, inside, reference)
+            if option is not None:
+                option.dropped_more = len(contours) - len(inside)
+                options.append(option)
+        return options
+
+    def _part_of_lines(self, frame: Contour, cut: list[tuple[list[Point], bool]],
+                       reference: list[_Piece]) -> DxfReport | None:
+        """The part made of the cut lines ``cut`` (points, closed) on the
+        sheet whose frame is ``frame``: the outer edge round everything they
+        enclose is the outline, the closed shapes inside it are its holes,
+        every other line (and ``reference``) is drawn, not cut. None when
+        they enclose nothing."""
+        edge = _outer_edge(cut)
+        if edge is None:
+            return None
+        outline = Contour(edge, True, area(edge))
+        rings = [Contour(list(pts), True) for pts, closed in cut if closed and len(pts) >= 3]
+        opened = [pts for pts, closed in cut if not closed]
+        rings += [c for c in _chain_open_segments(opened, _JOIN_TOL_MM)
+                  if c.closed and len(c.points) >= 3]
+        # A ring on the outer edge is part of it (the plate itself, a corner
+        # of it that other lines close off), not a hole.
+        holes = [c for c in rings
+                 if not any(_near_ring(q, edge, _JOIN_TOL_MM) for q in _ends(c))]
+        for c in holes:
+            c.area_mm2 = area(c.points)
+        contours = [outline, *holes]
+        _mark_depths(contours)
+        report = DxfReport(name=self.name, unit_label=self.unit_label)
+        drawn = [_Piece(pts, False, "0", True) for pts in opened]
+        self._built(report, frame, outline, None, contours, [*reference, *drawn])
+        report.on_sheet, report.dropped = edge, []
+        return report
+
+    def _built(self, report: DxfReport, main: Contour, view: Contour | None,
+               section: Contour | None, contours: list[Contour],
+               reference: list[_Piece]) -> DxfReport:
+        """``report`` filled with the part: ``view`` on the sheet whose frame
+        is ``main``, or ``main`` itself when ``view`` is None."""
         # Views drawn at the sheet's scale: a frame the size of a paper sheet
         # (a frame drawn at 1:1 round real-size views is the paper / scale).
         at_scale = view is not None and section is None and _paper_size(main)
@@ -393,7 +474,6 @@ class DxfFile:
                 _to_real_size(report, k)
             report.bends = report.bends or _section_bends(section.points)
             _blank_from_section(report, section)
-        _find_engraving(report)
         report.problems += _part_problems(report)
         _trim_dropped(report)
         _lay_along_length(report)
@@ -407,6 +487,63 @@ def _flat_view(frame: Contour, contours: list[Contour], notes: list[Point]) -> C
     views = [c for c in contours if c.closed and c.depth == frame.depth + 1
              and any(point_in_polygon(n, c.points) for n in notes)]
     return views[0] if len(views) == 1 else None
+
+
+NOT_READ = "Tiedostoa ei voi avata."
+NO_OUTLINE = "Osan ääriviivaa ei löytynyt."
+
+_VIEW_OPTIONS = 12           # views offered to choose the part from, at most
+_VIEW_OPTION_MIN_MM = 3.0    # a view narrower than this is not a part
+
+
+_VIEW_OPTION_OF_BIGGEST = 0.05   # … nor a view this small a share of the biggest one
+
+
+def _outer_edges(lines: list[tuple[list[Point], bool]]) -> list[list[Point]]:
+    """The edge round each separate thing the lines enclose, as rings: the
+    lines are cut where they meet or cross and the faces they close are
+    joined. Ends within the join tolerance are one point. None when they
+    enclose nothing (or shapely is missing)."""
+    try:
+        from shapely.geometry import LineString
+        from shapely.ops import polygonize, unary_union
+    except ImportError:
+        return []
+    nodes: dict[tuple[int, int], Point] = {}
+
+    def node(p: Point) -> Point:
+        i, j = round(p[0] / _JOIN_TOL_MM), round(p[1] / _JOIN_TOL_MM)
+        for key in ((i + a, j + b) for a in (0, -1, 1) for b in (0, -1, 1)):
+            if key in nodes and math.dist(nodes[key], p) <= _JOIN_TOL_MM:
+                return nodes[key]
+        nodes[i, j] = p
+        return p
+
+    strings = []
+    for points, closed in lines:
+        pts = [node(points[0]), *points[1:-1], node(points[-1])] if len(points) > 1 else []
+        if closed and pts:
+            pts.append(pts[0])
+        if len(pts) >= 2:
+            strings.append(LineString(pts))
+    if not strings:
+        return []
+    faces = unary_union(list(polygonize(unary_union(strings))))
+    pieces = [] if faces.is_empty else getattr(faces, "geoms", [faces])
+    return [[(x, y) for x, y in g.exterior.coords[:-1]] for g in pieces
+            if g.geom_type == "Polygon"]
+
+
+def _outer_edge(lines: list[tuple[list[Point], bool]]) -> list[Point] | None:
+    """The outer edge of the biggest thing the lines enclose (see
+    ``_outer_edges``), None when they enclose nothing."""
+    return max(_outer_edges(lines), key=area, default=None)
+
+
+def views_problem(n: int, can_choose: bool) -> str:
+    """Why a sheet of ``n`` views has no part, and what to do about it."""
+    return ("Valitse osa kuvasta." if can_choose
+            else "Osaa ei löytynyt piirustuksesta. Lataa osan aukikeritty DXF.")
 
 
 _ON_FRAME_MM = 0.5     # a title block line ending this close to the frame is joined to it
@@ -833,7 +970,7 @@ def _to_real_size(report: DxfReport, k: float) -> None:
     for c in (report.outline, *report.holes):
         c.points = scaled(c.points)
         c.area_mm2 *= k * k
-    for lines in (report.reference_lines, report.open_lines, report.engraving, report.dropped):
+    for lines in (report.reference_lines, report.open_lines, report.dropped):
         lines[:] = [scaled(line) for line in lines]
 
 
@@ -887,7 +1024,7 @@ def _lay_along_length(report: DxfReport) -> None:
 
     for c in (report.outline, *report.holes):
         c.points = turned(c.points)
-    for lines in (report.reference_lines, report.open_lines, report.engraving, report.dropped):
+    for lines in (report.reference_lines, report.open_lines, report.dropped):
         lines[:] = [turned(line) for line in lines]
 
 
@@ -899,7 +1036,10 @@ def read_dxf(data: bytes, name: str = "drawing.dxf") -> DxfFile:
     try:
         doc = _load(data)
     except Exception as exc:  # noqa: BLE001 — never let a bad file crash the app
-        f.problems.append(f"Tiedostoa ei voitu lukea DXF-muodossa ({exc}).")
+        # The reason is the DXF library's own (English, technical): logged,
+        # and the card says what to do instead.
+        _log.warning("%s: not read as DXF: %s", name, exc)
+        f.problems.append(NOT_READ)
         return f
 
     entities = list(_explode_blocks(doc.modelspace()))
@@ -1048,75 +1188,27 @@ def _point_segment_mm(p: Point, a: Point, b: Point) -> float:
     return math.hypot(p[0] - a[0] - s * dx, p[1] - a[1] - s * dy)
 
 
-_LETTER_MAX_MM = 30.0    # an engraved letter's strokes fit in this
-_TEXT_MIN_STROKES = 3
+SELF_CROSSING = "Ääriviiva leikkaa itseään. Käytä osan ulkoreunaa tai korjaa piirustus."
 
 
-def _find_engraving(report: DxfReport) -> None:
-    """Text engraved on the part and exported as lines is lasered, not cut:
-    moved from the open cuts and holes to the engraving. A word is a row of
-    three or more letter-sized pieces close to each other, either
-    - strokes (a stroke font: SHX, ISOCP), at least half of them open, its
-      loops round (O, D, 8), or
-    - closed outlines (a TrueType font exploded), of several shapes, not one
-      hole repeated (a row of holes is cut)."""
-    small = [ln for ln in report.open_lines if _size(ln) <= _LETTER_MAX_MM]
-    loops = [h for h in report.holes if _size(h.points) <= _LETTER_MAX_MM]
-    items = [(True, ln) for ln in small] + [(False, h) for h in loops]
-    text: set[int] = set()
-    for members in _word_groups([x if is_open else x.points for is_open, x in items]):
-        if len(members) < _TEXT_MIN_STROKES:
-            continue
-        group = [items[i] for i in members]
-        n_open = sum(is_open for is_open, _ in group)
-        rings = [x for is_open, x in group if not is_open]
-        strokes = 2 * n_open >= len(group) and all(
-            max(r.width_mm, r.height_mm) <= 3 * min(r.width_mm, r.height_mm) for r in rings)
-        sizes = {(round(r.width_mm), round(r.height_mm)) for r in rings}
-        outlines = n_open == 0 and len(rings) >= 4 and len(sizes) >= 3
-        if strokes or outlines:
-            text.update(id(x) for _, x in group)
-    if not text:
-        return
-    report.engraving += [x if is_open else x.points for is_open, x in items if id(x) in text]
-    # The letters' own counters (the hole in an A's outline) go with them.
-    loops = [x.points for is_open, x in items if not is_open and id(x) in text]
-    inner = [ln for ln in report.reference_lines
-             if any(point_in_polygon(ln[0], lp) for lp in loops)]
-    report.engraving += inner
-    report.reference_lines = [ln for ln in report.reference_lines
-                              if not any(ln is i for i in inner)]
-    report.open_lines = [ln for ln in report.open_lines if id(ln) not in text]
-    report.holes = [h for h in report.holes if id(h) not in text]
+def crosses_itself(ring: list[Point]) -> bool:
+    """Does the ring cross itself, so that it can't be priced as drawn? (A
+    ring of more edges than ``_SELF_INTERSECT_EDGE_CAP`` isn't checked.)"""
+    return (len(ring) <= _SELF_INTERSECT_EDGE_CAP and not is_sliver(ring)
+            and _self_intersects(ring))
 
 
-def _size(pts: list[Point]) -> float:
-    x0, y0, x1, y1 = bbox(pts)
-    return max(x1 - x0, y1 - y0)
+_UNCLOSED = "sulkeudu ääriviivaksi"
 
 
-def _word_groups(pieces: list[list[Point]]) -> list[list[int]]:
-    """The pieces in groups of those within about half their size of each
-    other, like the letters of a word."""
-    boxes = [bbox(p) for p in pieces]
-    gap = [max(2.0, 0.6 * _size(p)) for p in pieces]
-    up = list(range(len(pieces)))
+def unclosed_problem(n: int) -> str:
+    """The problem of ``n`` lines inside the part that close into no outline."""
+    lines = "1 viiva ei" if n == 1 else f"{n} viivaa ei"
+    return f"{lines} {_UNCLOSED}. Merkitse alta ne, joita ei leikata."
 
-    def root(i: int) -> int:
-        while up[i] != i:
-            up[i] = up[up[i]]
-            i = up[i]
-        return i
 
-    for i, a in enumerate(boxes):
-        for j in range(i + 1, len(boxes)):
-            b, g = boxes[j], max(gap[i], gap[j])
-            if not (b[0] > a[2] + g or a[0] > b[2] + g or b[1] > a[3] + g or a[1] > b[3] + g):
-                up[root(i)] = root(j)
-    groups: dict[int, list[int]] = defaultdict(list)
-    for i in range(len(pieces)):
-        groups[root(i)].append(i)
-    return list(groups.values())
+def is_unclosed_problem(problem: str) -> bool:
+    return _UNCLOSED in problem
 
 
 def _part_problems(report: DxfReport) -> list[str]:
@@ -1125,14 +1217,11 @@ def _part_problems(report: DxfReport) -> list[str]:
     rings = [report.outline, *report.holes]
     gaps = [line for line in report.open_lines if not is_slit(line)]
     if gaps:
-        n = len(gaps)
-        lines = "1 viiva osan sisällä ei" if n == 1 else f"{n} viivaa osan sisällä ei"
-        out.append(f"{lines} sulkeudu ääriviivaksi — reiän ääriviivassa on aukko?")
-    if any(len(c.points) <= _SELF_INTERSECT_EDGE_CAP and not is_sliver(c.points)
-           and _self_intersects(c.points) for c in rings):
-        out.append("Ääriviiva leikkaa itseään.")
+        out.append(unclosed_problem(len(gaps)))
+    if any(crosses_itself(c.points) for c in rings):
+        out.append(SELF_CROSSING)
     if report.outline.area_mm2 < 1e-6:
-        out.append("Ääriviivan pinta-ala on nolla (viallinen geometria).")
+        out.append("Osan muoto on viallinen.")
     return out
 
 

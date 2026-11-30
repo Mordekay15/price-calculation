@@ -5,6 +5,7 @@ parts and the sheet sizes) and priced again when only the prices change."""
 
 import hashlib
 import json
+import threading
 from dataclasses import dataclass, field, replace
 
 from core.model import FlatShape, Product
@@ -20,6 +21,7 @@ from core.sheet_cost import (
 )
 from core.sparrow import (
     NESTING_ANGLES,
+    PARALLEL_RUNS,
     find_executable,
     part_from_shape,
     run_sparrow,
@@ -89,11 +91,7 @@ def _render_nesting(products, n_parts, lookup, nest_mode, sheet, margin_pct):
     and the ``NestState``."""
     exe = find_executable()
     if exe is None:
-        st.error(
-            "Sparrow-suoritustiedostoa ei löytynyt — levylaskenta vaatii sen. "
-            "Aseta polku `SPARROW_BIN`-ympäristömuuttujaan tai lisää binääri "
-            "`bin/sparrow`-tiedostoksi."
-        )
+        st.error("Levylaskenta ei ole käytössä tällä palvelimella.")
         return None, NestState(ready=False)
 
     st.divider()
@@ -269,18 +267,36 @@ def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = F
         return hashlib.sha1(json.dumps([instance, separation, settings.time_limit],
                                        sort_keys=True).encode()).hexdigest()
 
+    # Sheet sizes are nested at once (``PARALLEL_RUNS``), and sizes with the
+    # same short side often ask the same question (all the parts on the same
+    # strip): a question already running is waited for, not run twice.
+    lock = threading.Lock()
+    running: dict[str, threading.Event] = {}
+
     def run_fn(instance, *, separation):
         key = key_of(instance, separation)
-        if key in runs:
-            return runs[key]
-        progress.run_started()
-        result = run_sparrow(instance, executable=exe, time_limit_sec=settings.time_limit,
-                             min_item_separation=separation)
-        if result.ok:                   # a failed run (say a timeout) is tried again
-            runs[key] = result
-            while len(runs) > _RUNS_MAX:
-                runs.pop(next(iter(runs)))
-        return result
+        while True:
+            with lock:
+                if key in runs:
+                    return runs[key]
+                other = running.get(key)
+                if other is None:
+                    running[key] = threading.Event()
+                    break
+            other.wait()                # then remembered, or failed: run it here
+        try:
+            progress.run_started()
+            result = run_sparrow(instance, executable=exe, time_limit_sec=settings.time_limit,
+                                 min_item_separation=separation)
+            if result.ok:               # a failed run (say a timeout) is tried again
+                with lock:
+                    runs[key] = result
+                    while len(runs) > _RUNS_MAX:
+                        runs.pop(next(iter(runs)))
+            return result
+        finally:
+            with lock:
+                running.pop(key).set()
 
     def remembered(instance, *, separation):
         key = key_of(instance, separation)
@@ -299,12 +315,13 @@ def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = F
                       rankavali_mm=settings.sheet.rankavali_mm)
         if remembered_only:
             try:
-                result = sparrow_options(*args, run_fn=remembered, renest_fn=run_fn, **kwargs)
+                result = sparrow_options(*args, run_fn=remembered, renest_fn=run_fn,
+                                         parallel=PARALLEL_RUNS, **kwargs)
             except _NotRemembered:
                 return None
         else:
             result = run_with_progress(progress, _group_label(key, prods), sparrow_options,
-                                       *args, run_fn=run_fn, **kwargs)
+                                       *args, run_fn=run_fn, parallel=PARALLEL_RUNS, **kwargs)
         return {"result": result, "parts": parts, "areas": areas,
                 "nesting": settings.nesting(),
                 "pricing": _pricing(lookup, key, settings.margin_pct)}
@@ -380,9 +397,7 @@ def _show(groups, settings: _Settings, cache: dict, nest, replan,
     if missing and grand_total is None:
         st.info("Paina **Laske levykäyttö** laskeaksesi levytarpeen ja hinnan.")
     elif missing:
-        st.warning("Yhteissumma sisältää vain lasketut ryhmät — paina **Laske "
-                   "levykäyttö** laskeaksesi loput. Jo laskettuja ei "
-                   "lasketa uudelleen.")
+        st.warning("Osa ryhmistä on laskematta. Paina **Laske levykäyttö**.")
     return bool(replanned), (groups, areas, out)
 
 
@@ -394,12 +409,10 @@ def _render_prices(products: list[Product], priced: tuple | None, margin_pct: fl
         return None
     groups, areas, (prices, grand_total, missing, sheets, totals) = priced
     if missing and grand_total is None:
-        st.info("Levyjä ei ole vielä nestattu: paina **Laske levykäyttö** kohdassa "
-                "2 · Nestaus.")
+        st.info("Paina **Laske levykäyttö** kohdassa 2 · Nestaus.")
         return None
     if missing:
-        st.warning("Hinnoissa ovat vain lasketut ryhmät: laske loput "
-                   "kohdassa 2 · Nestaus.")
+        st.warning("Osa ryhmistä on laskematta (2 · Nestaus).")
     ready = [p for p in products if is_ready(p)]
     return render_batch_prices(ready, prices, groups, sheets, totals, lead="Osa", key="dxf",
                                areas_mm2=areas, clean_parts=[_clean_part(p) for p in ready],
@@ -412,7 +425,7 @@ def _clean_part(product: Product) -> CleanPart:
     shape: FlatShape = product.shape
     return CleanPart(product.name, product.material or "", product.thickness or "",
                      shape.outline, list(shape.holes), list(shape.open_cuts),
-                     list(shape.markings), list(shape.engraving))
+                     list(shape.markings))
 
 
 def _settings_of(entry: dict, settings: _Settings) -> _Settings:

@@ -11,7 +11,7 @@ assemblies: each of its parts is priced at ``q × kpl / kokoonpano`` pieces
     + assembly work,
 
 the work being ``(setup min / q + fitting min) / 60 × €/h``, plus welding
-at the shop's welding rate and anything else per assembly.
+at the assembly's own welding speed and rate and anything else per assembly.
 
 Assemblies nest: an assembly's ``children`` are subassemblies (by id, × kpl),
 priced first and added to it like parts. Only an assembly that is no other
@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from core.model import Assembly, AssemblyWork
-from core.work import WorkRates
+from core.work import weld_eur
 
 __all__ = ["AssemblyPrice", "assembly_prices", "counts", "fit_eur", "per_unit", "tops",
            "tree_prices", "work_eur"]
@@ -34,9 +34,10 @@ def fit_eur(work: AssemblyWork, q: int) -> float:
     return (work.setup_min / max(int(q), 1) + work.fit_min) / 60 * work.eur_per_h
 
 
-def work_eur(work: AssemblyWork, q: int, rates: WorkRates) -> float:
+def work_eur(work: AssemblyWork, q: int) -> float:
     """One assembly's work at a batch of ``q`` assemblies."""
-    return fit_eur(work, q) + rates.weld_eur(work.weld_m) + work.other_eur
+    return (fit_eur(work, q) + weld_eur(work.weld_m, work.weld_m_per_h, work.weld_eur_per_h)
+            + work.other_eur)
 
 
 @dataclass(frozen=True)
@@ -116,7 +117,7 @@ def per_unit(assemblies: list[Assembly]) -> dict[str, int]:
 
 
 def tree_prices(assemblies: list[Assembly], part_units: dict[str, list[float | None]],
-                sizes: list[int], rates: WorkRates) -> dict[str, list[AssemblyPrice]]:
+                sizes: list[int]) -> dict[str, list[AssemblyPrice]]:
     """Every assembly's price at each batch size of top assemblies,
     subassemblies first: one of them at ``q × counts`` is a part of its
     parent. ``part_units`` as for ``assembly_prices``."""
@@ -128,7 +129,7 @@ def tree_prices(assemblies: list[Assembly], part_units: dict[str, list[float | N
         if aid not in out:
             subs = {c: [p.unit for p in price(c)] for c, _ in kids[aid]}
             out[aid] = assembly_prices(by_id[aid], {**part_units, **subs},
-                                       [q * max(n_of.get(aid, 1), 1) for q in sizes], rates,
+                                       [q * max(n_of.get(aid, 1), 1) for q in sizes],
                                        children=kids[aid])
         return out[aid]
     for a in assemblies:
@@ -137,7 +138,7 @@ def tree_prices(assemblies: list[Assembly], part_units: dict[str, list[float | N
 
 
 def assembly_prices(assembly: Assembly, part_units: dict[str, list[float | None]],
-                    sizes: list[int], rates: WorkRates,
+                    sizes: list[int],
                     children: list[tuple[str, int]] | None = None) -> list[AssemblyPrice]:
     """The assembly's price at each batch size. ``part_units`` is each part's
     €/kpl at each size (``BatchPrice.unit``), priced at ``q × kpl/kokoonpano``,
@@ -150,5 +151,5 @@ def assembly_prices(assembly: Assembly, part_units: dict[str, list[float | None]
         units = [(part_units.get(pid, [None] * len(sizes))[i], n) for pid, n in rows]
         parts = (None if any(u is None for u, _ in units)
                  else sum(u * n for u, n in units))
-        out.append(AssemblyPrice(q, parts, bought, work_eur(assembly.work, q, rates)))
+        out.append(AssemblyPrice(q, parts, bought, work_eur(assembly.work, q)))
     return out

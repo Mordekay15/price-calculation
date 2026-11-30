@@ -13,14 +13,25 @@ A Streamlit app that prices sheet-metal parts from supplier price lists.
   other screens' inputs are kept. Upload one DXF or DWG per part. The real shapes are
   nested with the [Sparrow](https://github.com/JeroenGar/sparrow) solver. Dropped
   files become part cards and the drop area empties; a card's **Poista**
-  button removes the part, and **Poista kaikki** above the cards (asks to
-  confirm) removes them all. A file whose name is already on a card is not
+  button removes the part, and **Tyhjennä kaikki** in the bar at the top (asks
+  to confirm) empties the whole quote. A file whose name is already on a card is not
   added again: a warning names it and its card for 15 seconds (to replace a changed
-  drawing, remove the old card first). When a card has its material and thickness and
+  drawing, remove the old card first). Nor is any file (DXF, DWG, PDF or STEP)
+  with the same name and the same bytes as one already kept, from whatever folder
+  (an RFQ often has a file twice, in two folders or loose and in the ZIP), so the
+  same part doesn't get two cards and a card lists each linked file once. When a card has its material and thickness and
   others are still empty, a question between it and the first empty card
   below asks whether the empty cards get the same (*Kyllä* / *Ei*). It is
   shown once and goes away once answered; files dropped later are asked
   about once, between the last old card and the first new one.
+
+The **Eräkoot** switch at the top sets how quantities are given. **Off** (the
+default): every card (and every product on the manual tab) has its own
+**Määrä (kpl)**; each part is priced and nested at that quantity, and the quote
+has one total. An assembly is then priced as one piece, its parts at their
+kpl / kokoonpano. **On**: type batch sizes like "1 5 10" next to the switch;
+every item is priced at each, and the parts are nested at the largest (the
+cards show no Määrä of their own).
 
 Both tabs compare every priced sheet size and pick the cheapest, including a
 plan that cuts the parts from several sizes. Parts of the same material and
@@ -59,11 +70,15 @@ the quantity). Work has no margin; its rates are selling prices.
   otherwise; rows can be edited and added by hand. They are the part's own,
   so they stay with it in an assembly, and show as `└ … (ostettu)` rows under
   it in Eräkohtaiset hinnat. (Pikalaskuri keeps a count × two prices.)
-- **Welding**: metres ÷ m/h × €/h. **Subcontracting** €/kpl.
+- **Welding**: metres ÷ m/h × €/h, all three on the card (1.5 m/h and
+  60 €/h to start). **Subcontracting** €/kpl. **Levari**: hits × € / isku
+  (0.008 € to start), also on the card.
 - **Setup** per batch by the number of work phases: 40 / 60 / 80 €.
 
 An input starts with its automatic value; typing replaces it, clearing the
-input goes back to it. The rates are under **Työn hinnat** in the sidebar.
+input goes back to it. Every work rate is on the card; only **Leikkaus
+vähintään (€/levy)**, the cutting minimum per sheet (7 € to start), is with
+the nesting settings, since it is shared by every part cut from the sheet.
 
 ## Quote (Tarjous) and batch sizes
 
@@ -237,7 +252,7 @@ parts, work and contents.
   `batch × kpl / kokoonpano` pieces, so its setup and sheets are shared over
   all of them. One assembly costs its parts' €/kpl × kpl/kokoonpano, plus the
   bought parts, plus the assembly work. The work is `(setup min / batch +
-  fitting min) / 60 × €/h`, welding at the sidebar's welding rate, and
+  fitting min) / 60 × €/h`, welding at the assembly's own m/h and €/h, and
   anything else per assembly. The assembly lists its parts with their kpl /
   kokoonpano (the cards don't mention it), and a part in an assembly is not
   quoted separately.
@@ -269,10 +284,38 @@ streamlit run app.py
 
 The DXF tab needs the Sparrow executable (see below).
 
+Uploads are allowed up to 500 MB per file (an RFQ ZIP can be over 300 MB;
+`server.maxUploadSize` in `.streamlit/config.toml`).
+
 Price lists are uploaded as PDFs in the sidebar (Tata Steel and Tibnor are
 detected automatically). They are saved as `price_data_<supplier>.json` next to
 the app, so re-upload only when a new monthly list arrives. Copper has no list
 price; set its €/kg in the sidebar.
+
+## Fixing a drawing by hand
+
+When a drawing can't be read on its own, the card says what to do instead of
+only refusing it (`core/fixes.py`, `view/fixes.py`):
+
+- **Choosing the part.** A drawing sheet with several views, none of which
+  stands out as the flat pattern (no bend note or bend lines): the card shows
+  the sheet with its views coloured and numbered. One click anywhere on a
+  view makes it the part (its button under the picture does the same): the
+  outer edge round its lines is the outline (also when other lines run into
+  the outline, so that it closes into no single ring), the closed shapes
+  inside are holes, the other lines are drawn but not cut. "Poista valinta"
+  takes the choice back. Needs `shapely`.
+- **Lines that are not cut.** Lines inside the part that close into no outline
+  stop the pricing (a hole with a gap?). They are numbered on a picture of the
+  part; mark the ones that are only drawing marks (a centre line, an edge
+  drawn twice) and they are drawn but not cut or priced.
+- **An outline that crosses itself.** Edges drawn over each other, or a
+  flange drawn folded onto the plate, make an outline the laser can't follow.
+  The card rings each crossing on a picture and shows the outer edge round
+  what the outline encloses; "Käytä osan ulkoreunaa" prices that instead
+  (needs `shapely`), and it can be taken back.
+- A file that can't be opened at all says so in plain words and asks for a
+  DXF; the converter's or the DXF library's own reason goes to the log.
 
 ## DWG drawings
 
@@ -280,7 +323,11 @@ The DXF tab also takes DWG files. Python can't read DWG, so each one is first
 converted to DXF (`core/dwg.py`), by the first converter found:
 
 1. **ODA File Converter** (free, most reliable): install it from the Open
-   Design Alliance site; ezdxf finds it in its default install folder.
+   Design Alliance site. On Windows the app finds it in
+   `C:\Program Files\ODA\ODAFileConverter <version>\` (the newest version
+   if there are several); anywhere else, set the `ODA_BIN` environment variable
+   to `ODAFileConverter.exe`. It is not shipped in `bin/`: it is ODA's own
+   program under their licence, installed on the server.
 2. **LibreDWG** `dwg2dxf` (open source): the `LIBREDWG_BIN` environment
    variable, `bin/dwg2dxf` (`bin/dwg2dxf.exe` on Windows), or `dwg2dxf` on the
    `PATH`.
@@ -312,9 +359,26 @@ The DXF tab runs the [Sparrow](https://github.com/JeroenGar/sparrow) solver.
 The repo ships both builds in `bin/`. For another platform, build or download
 Sparrow and set `SPARROW_BIN` or replace the file in `bin/`.
 
-Each Sparrow run takes the search time (*Sijoittelun hakuaika*). The DXF tab
-remembers every successful run for the session: the same question (parts,
-strip, cut gap, search time) is answered without running Sparrow again.
+Each Sparrow run takes the search time (*Sijoittelun hakuaika*), however many
+cores it has: more threads only make the layout a little tighter in that time.
+So a group is nested faster by running several runs at once: its sheet sizes
+are nested in parallel, the number set by the cores the app may use,
+halved because one run keeps about two cores
+busy. That is 1 on a 2-core host (one size at a time, as before) and 2 on 4
+cores. Groups are still nested one after another. Every Sparrow process of the
+app takes one of these slots, so two people nesting at once share the cores.
+Two environment variables override it:
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `SPARROW_PARALLEL` | cores ÷ 2 (3 on the Windows server, set by `deploy/setup-server.ps1`) | Sparrow runs at once, for the whole app |
+| `SPARROW_THREADS` | Sparrow's own (3) | `--workers` of every run |
+
+The DXF tab remembers every successful run for the session: the same question
+(parts, strip, cut gap, search time) is answered without running Sparrow
+again. Sizes with the same short side often ask the same first question (all
+the parts on the same strip); when they are nested at once, the second waits
+for the first run's answer instead of running it too.
 
 A result is stored by what decides the nesting — the parts, their quantities
 and angles, and the sheet sizes — not by what only prices it. So without
@@ -342,6 +406,57 @@ utilisation, the fewest-sheets plan, the DXF reader rules (on drawings generated
 Sparrow fixed-sheet search (with a small fake solver), the program plans of both
 packers, the supplier store, and a smoke test of the whole page. `tests/test_sparrow.py::test_real_sparrow_binary`
 also runs the real Sparrow executable and is skipped when it is not installed.
+
+## Run on a Windows server
+
+`deploy/setup-server.ps1` installs the app as a Windows service (NSSM) from
+the app folder copied to the server; the server needs no Git or GitHub
+access. First install these by hand, in PowerShell as administrator:
+
+```powershell
+winget install Python.Python.3.12
+winget install Microsoft.VCRedist.2015+.x64
+winget install NSSM.NSSM                 # or download it from https://nssm.cc
+```
+
+and, for DWG files, ODA File Converter from the Open Design Alliance site
+(default install folder). Sparrow and LibreDWG come with the code in `bin/`.
+
+Copy the app folder to the server, e.g. to `C:\stremet\price-calculation`
+(a ZIP of the repo is fine; leave out `.venv`, the script makes its own). Then
+open a **new** PowerShell window as administrator (so the new programs are on
+the `PATH`) and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\stremet\price-calculation\deploy\setup-server.ps1
+```
+
+It checks the programs above, unblocks the copied files (Windows marks files
+from a ZIP), makes `.venv` and installs `requirements.txt` (the server needs
+internet access to pypi.org for this), checks that Sparrow runs, installs and
+starts the `StremetPrice` service (starts with Windows, restarts after a
+crash, logs in `logs\app.log`) and waits until the app answers.
+
+The script does not change the firewall. Allow inbound TCP 8501 on the server
+yourself (Windows Defender Firewall, or ask IT); then people open
+`http://<server>:8501`.
+
+To update, copy the new version's files over the app folder and run the
+same script again: it updates the packages and restarts the service.
+
+**Sparrow runs at once.** The script sets the service to run **3** Sparrow
+nestings at once by default (for the server's 4 cores; see *Sparrow
+executable*). To change it, pass `-SparrowParallel` and run the script again,
+e.g. 2 for a 2- or 3-core server, or 0 to let the app use half the cores:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\stremet\price-calculation\deploy\setup-server.ps1 -SparrowParallel 2
+```
+
+Other options: `-InstallDir` (default: the folder the script is in, above
+`deploy\`), `-Port` (default 8501) and `-ServiceName` (default
+`StremetPrice`). Stop or start the app with
+`nssm stop StremetPrice` / `nssm start StremetPrice`.
 
 ## Deploy (Streamlit Community Cloud)
 
@@ -390,7 +505,7 @@ view/                   Streamlit UI
   dxf_nesting.py        the DXF tab's run row, the Sparrow runs, cached results and prices
   common.py             inputs, the per-group loop, totals, pieces summary
   sheet_usage.py        the sheet-size table, metrics and price breakdown
-  work.py               the work rates (sidebar), Työvaiheet on the cards, work per product
+  work.py               Työvaiheet on the cards (with every work rate), work per product
   bought.py             Ostetut osat: the one bought-parts table of cards and assemblies
   quote.py              the Tarjous header, prices per batch size and the downloads
   attachments.py        PDF/STEP files on the DXF tab, links, previews
@@ -401,6 +516,7 @@ view/                   Streamlit UI
   sparrow_progress.py   progress bar while Sparrow runs
 
 bin/                    the Sparrow executables (see "Sparrow executable")
+deploy/setup-server.ps1 installs or updates the app on a Windows server (see "Run on a Windows server")
 tests/                  pytest suite (see "Tests" above)
 ```
 
@@ -636,3 +752,14 @@ ring-shaped part, so keep frames on their own layer.
 | Material grades that are recognised | `_GRADES` in `core/materials.py` |
 | How STEP bodies are unfolded, or the default K factor | `core/step.py` |
 | How an assembly is priced | `core/assemblies.py` |
+
+## Look (Stremet style)
+
+The app uses Stremet's company look, taken from stremet.fi: the logo blue
+`#285c9f` for buttons, tabs and headings, the lighter blue `#1890d7` for links,
+the Libre Franklin font, the Stremet logo (blue text, "Levystä tuotteeksi") in the
+quote bar, "Stremet" alone at the top of the sidebar, and the "S" icon. The colours and font
+are set in `.streamlit/config.toml` (`[theme]`); the logo, the browser-tab icon
+and a few extra touches are in `view/brand.py`, with the image files in `assets/`.
+To change the logos, replace `assets/stremet-logo.svg` (quote bar),
+`assets/stremet-wordmark.svg` (sidebar) or `assets/stremet-icon.png` (tab icon).
