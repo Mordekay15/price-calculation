@@ -10,6 +10,7 @@ from typing import Callable
 
 import pdfplumber
 
+from core.suppliers.monitor import parse_monitor_csv
 from core.suppliers.tatasteel import parse_tatasteel_pdf
 from core.suppliers.tibnor import parse_tibnor_pdf
 
@@ -20,7 +21,8 @@ class Supplier:
     label:  str                      # shown in the sidebar
     marker: str                      # identifies the supplier's own PDF (see detect_supplier)
     path:   pathlib.Path             # where parsed data is persisted
-    parser: Callable[[bytes], dict]  # pdf bytes -> price data
+    parser: Callable[[bytes], dict]  # file bytes -> price data
+    kind:   str = "pdf"              # the file type it reads: "pdf" or "csv"
 
 
 SUPPLIERS: list[Supplier] = [
@@ -38,7 +40,17 @@ SUPPLIERS: list[Supplier] = [
         path=pathlib.Path("price_data_tibnor.json"),
         parser=parse_tibnor_pdf,
     ),
+    Supplier(
+        key="monitor",
+        label="Monitor",
+        marker="",                   # a CSV, routed by its file type, never detected
+        path=pathlib.Path("price_data_monitor.json"),
+        parser=parse_monitor_csv,
+        kind="csv",
+    ),
 ]
+
+PDF_SUPPLIERS = [s for s in SUPPLIERS if s.kind == "pdf"]
 
 
 def by_key(key: str) -> Supplier:
@@ -62,7 +74,7 @@ def detect_supplier(file_bytes: bytes) -> str | None:
     with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
         raw = " ".join((page.extract_text() or "") for page in pdf.pages[:2])
     text = "".join(raw.lower().split())
-    hits = [s.key for s in SUPPLIERS if s.marker in text]
+    hits = [s.key for s in PDF_SUPPLIERS if s.marker in text]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -91,12 +103,14 @@ def load(supplier: Supplier) -> dict | None:
     return cached[1]
 
 
-def save(supplier: Supplier, data: dict, filename: str) -> dict:
-    """Write parsed data to disk and return the payload that was written."""
+def save(supplier: Supplier, data: dict, filename: str, notes: dict | None = None) -> dict:
+    """Write parsed data to disk and return the payload that was written.
+    ``notes`` (e.g. Monitor's flagged prices) are kept beside the data."""
     payload = {
         "data":        data,
         "source_file": filename,
         "updated_at":  datetime.datetime.now().isoformat(timespec="seconds"),
+        **(notes or {}),
     }
     with open(supplier.path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)

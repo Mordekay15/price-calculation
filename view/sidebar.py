@@ -1,4 +1,5 @@
-"""The sidebar: one PDF upload slot routed to the right supplier, a status line
+"""The sidebar: one upload slot (a supplier PDF, or Monitor's stock value CSV)
+routed to the right price list, a status line
 per saved price list and the manual copper price (the work rates are on the
 part cards, see ``view.work``). ``render`` returns the merged price data (copper always
 included)."""
@@ -6,7 +7,8 @@ included)."""
 import streamlit as st
 
 from core import suppliers
-from core.suppliers import SUPPLIERS, Supplier
+from core.suppliers import PDF_SUPPLIERS, SUPPLIERS, Supplier
+from core.suppliers.monitor import parse_monitor_report
 from core.pricing import (
     COPPER_PRICE_MAX,
     COPPER_PRICE_MIN,
@@ -21,6 +23,9 @@ _PLACEHOLDER_SUPPLIER = "— Valitse toimittaja —"
 # the sidebar and Streamlit replaces the whole page with a traceback.
 _UNREADABLE_PDF_MSG = (
     "Hinnastoa ei voi avata. Tallenna se uudelleen PDF:ksi ja yritä uudestaan."
+)
+_UNREADABLE_CSV_MSG = (
+    "CSV-tiedostoa ei voi lukea. Vie varastoarvo Monitorista uudelleen CSV:ksi."
 )
 
 # Session-state keys.
@@ -59,8 +64,8 @@ def render() -> dict:
 
 def _render_uploader() -> None:
     uploaded = st.file_uploader(
-        "Hinnasto (PDF)",
-        type="pdf",
+        "Hinnasto (PDF) tai Monitorin varastoarvo (CSV)",
+        type=["pdf", "csv"],
         key="upload_pricelist",
     )
 
@@ -75,6 +80,10 @@ def _render_uploader() -> None:
 
     # getvalue() (not read()) so the buffer stays readable across reruns.
     file_bytes = uploaded.getvalue()
+
+    if uploaded.name.lower().endswith(".csv"):
+        _parse_and_save(suppliers.by_key("monitor"), file_bytes, uploaded.name, uploaded.file_id)
+        return
 
     with st.spinner("Tunnistetaan toimittajaa..."):
         try:
@@ -101,11 +110,17 @@ def _parse_and_save(
     file_id: str,
 ) -> None:
     """Parse with the chosen supplier's parser and persist, unless it came back empty."""
-    with st.spinner(f"Käsitellään {supplier.label} PDF..."):
+    notes = None
+    with st.spinner(f"Käsitellään {supplier.label} {supplier.kind.upper()}..."):
         try:
-            parsed = supplier.parser(file_bytes)
+            if supplier.kind == "csv":
+                report = parse_monitor_report(file_bytes)
+                parsed = report["data"]
+                notes = {"flagged": report["flagged"], "skipped": report["skipped"]}
+            else:
+                parsed = supplier.parser(file_bytes)
         except Exception:
-            st.error(_UNREADABLE_PDF_MSG)
+            st.error(_UNREADABLE_CSV_MSG if supplier.kind == "csv" else _UNREADABLE_PDF_MSG)
             return
 
     if suppliers.is_empty(parsed):
@@ -114,7 +129,7 @@ def _parse_and_save(
         )
         return
 
-    suppliers.save(supplier, parsed, filename)
+    suppliers.save(supplier, parsed, filename, notes)
     st.session_state[_SEEN] = file_id
     st.session_state[_RESULT] = {
         "file_id":      file_id,
@@ -136,11 +151,11 @@ def _render_correction(uploaded) -> None:
 
 def _ask_supplier(widget_key: str) -> str | None:
     """Selectbox of supplier labels. Returns a supplier key, or None if unpicked."""
-    labels = [_PLACEHOLDER_SUPPLIER] + [s.label for s in SUPPLIERS]
+    labels = [_PLACEHOLDER_SUPPLIER] + [s.label for s in PDF_SUPPLIERS]
     picked = st.selectbox("Toimittaja", labels, index=0, key=widget_key)
     if picked == _PLACEHOLDER_SUPPLIER:
         return None
-    return next(s.key for s in SUPPLIERS if s.label == picked)
+    return next(s.key for s in PDF_SUPPLIERS if s.label == picked)
 
 
 # ── Status ────────────────────────────────────────────────────────────────────
@@ -148,6 +163,13 @@ def _ask_supplier(widget_key: str) -> str | None:
 def _render_status(supplier: Supplier, stored: dict) -> None:
     st.markdown(f"**{supplier.label}** · {stored['source_file']}")
     st.caption(f"Päivitetty {stored['updated_at']}")
+    flagged = stored.get("flagged") or []
+    if flagged:
+        with st.expander(f"{len(flagged)} poikkeavaa hintaa jätetty pois"):
+            st.caption("Hinta per kg on kaukana saman materiaalin muista levyistä. "
+                       "Korjaa hinta Monitorissa ja lataa CSV uudelleen.")
+            for line in flagged:
+                st.markdown(f"- {line}")
 
 
 # ── Copper ────────────────────────────────────────────────────────────────────
