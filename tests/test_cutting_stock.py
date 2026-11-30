@@ -72,6 +72,17 @@ def test_a_well_filled_program_that_uses_up_its_parts_is_kept():
     assert violets(plan) == [(5, 2)] and sum(r for r, _, _ in plan) == 19
 
 
+def test_a_plan_out_of_time_keeps_the_cheapest_one(monkeypatch):
+    # The kept-program trials stop at the deadline (here at once): the plan
+    # is then the cheapest one, 18 sheets, not left unfinished.
+    import core.cutting_stock as cs
+    monkeypatch.setattr(cs, "_PLAN_SECONDS", 0)
+    pool = box_candidates([(s, s) for s in PLATES], [10] * len(PLATES), [], 2500, 1250, 5)
+    plan = best_plan([10] * 7, [(1.0, pool, 2500 * 1250)], areas=[s * s for s in PLATES],
+                     max_extra=0.06)
+    assert sum(r for _, r, _, _ in plan) == 18
+
+
 def test_only_full_sheets_without_leftovers_are_kept_first():
     # Parts of area 40 and 10 on a sheet of 100: "2 a" is 80 % full, "2 a + 2 b"
     # 100 %, "2 b" 20 %.
