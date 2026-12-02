@@ -35,7 +35,7 @@ from view.drawing import draw_sparrow_layout, orientation_svg
 from view.dxf_files import source_cards
 from view.quote import render_batch_prices
 from view.sheet_usage import render_group
-from view.sparrow_progress import NestingJob, Task, job_for, seen
+from view.sparrow_progress import NestingJob, Task, job_for, render_status, seen
 from view.ui import headless, is_headless, st
 
 _CACHE = "dxf_sparrow_cache"    # {signature: computed group}
@@ -123,6 +123,8 @@ def _render_nesting(products, n_parts, lookup, nest_mode, sheet, margin_pct):
     n_new, n_stale = _count_pending(groups, settings, cache, pending)
     running = sum(_sig(key, prods, settings) in pending for key, prods in groups.items())
     run, update = _render_run_buttons(c_run, c_update, n_new, n_stale, len(groups), running)
+    if not is_headless():
+        render_status(done_seen, stop=True)     # Keskeytä laskenta, by the button
     st.divider()  # the run buttons above, the results below
     renest = st.session_state.pop(_RENEST, set())
     replanned, priced = _show(groups, settings, cache, _nester(lookup, settings, exe),
