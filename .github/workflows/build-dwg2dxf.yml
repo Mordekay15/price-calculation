@@ -1,7 +1,9 @@
 # Builds LibreDWG's dwg2dxf for Linux (bin/dwg2dxf) and fetches the official
 # Windows build (bin/libredwg-win64/), tests both with the app's reader, and
 # commits them, so the DXF tab can read DWG files without ODA File Converter.
-# Runs when this file changes, or by hand.
+# Runs when this file changes, or by hand. Every download is checked against
+# its SHA-256 below before it is used; on another branch than main the
+# binaries are built and tested but not committed.
 name: Build dwg2dxf
 
 on:
@@ -15,6 +17,11 @@ permissions:
 
 env:
   LIBREDWG_VERSION: "0.14"
+  # SHA-256 of the two downloads. When LIBREDWG_VERSION changes, download
+  # both, check the source's GPG signature (libredwg-<version>.tar.xz.sig on
+  # ftp.gnu.org), and put their new sums here.
+  LIBREDWG_SRC_SHA256: "62ebb73b984f865960f20ed26619ea5f8789d5e3fd088fa40a2598384da81275"
+  LIBREDWG_WIN64_SHA256: "1ad7e15344d20b3426c3435b078d82fb84b35062815946b2cca9c5fc9810fea8"
 
 jobs:
   build:
@@ -26,6 +33,7 @@ jobs:
       - name: Build dwg2dxf (static libredwg)
         run: |
           curl -fsSL "https://ftp.gnu.org/gnu/libredwg/libredwg-${LIBREDWG_VERSION}.tar.xz" -o libredwg.tar.xz
+          echo "${LIBREDWG_SRC_SHA256}  libredwg.tar.xz" | sha256sum -c -
           tar xf libredwg.tar.xz
           cd "libredwg-${LIBREDWG_VERSION}"
           ./configure --disable-shared --enable-static --disable-bindings --disable-werror
@@ -57,13 +65,15 @@ jobs:
                          capture_output=True)
 
           from core import dwg
+          from core.dxf import read_dxf
           dwg._oda_installed = lambda: False
           import os
           os.environ["LIBREDWG_BIN"] = "bin/dwg2dxf"
           files = ["/tmp/plate.dwg"] + sorted(glob.glob("/tmp/test-data/*.dwg"))[:12]
           ok = 0
           for path in files:
-              f = dwg.read_drawing(open(path, "rb").read(), os.path.basename(path))
+              name = os.path.basename(path)
+              f = read_dxf(dwg.dwg_to_dxf(open(path, "rb").read()), name)
               n = len(f.pieces)
               ok += n > 0 and not f.problems
               print(f"{os.path.basename(path):40s} pieces={n:5d} problems={f.problems[:1]}")
@@ -72,6 +82,7 @@ jobs:
           EOF
 
       - name: Commit bin/dwg2dxf
+        if: github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -102,6 +113,7 @@ jobs:
           curl -fsSL "$url" -o libredwg.zip || curl -fsSL \
             "https://github.com/LibreDWG/libredwg/releases/download/${LIBREDWG_VERSION}/libredwg-${LIBREDWG_VERSION}-win64.zip" \
             -o libredwg.zip
+          echo "${LIBREDWG_WIN64_SHA256}  libredwg.zip" | sha256sum -c -
           mkdir -p win && unzip -q libredwg.zip -d win
           exe=$(find win -iname dwg2dxf.exe | head -1)
           echo "found: $exe"
@@ -120,23 +132,27 @@ jobs:
         run: |
           pip install -q -r requirements.txt
           curl -fsSL "https://ftp.gnu.org/gnu/libredwg/libredwg-${LIBREDWG_VERSION}.tar.xz" -o src.tar.xz
+          echo "${LIBREDWG_SRC_SHA256}  src.tar.xz" | sha256sum -c -
           tar xf src.tar.xz "libredwg-${LIBREDWG_VERSION}/test/test-data/example_2018.dwg" \
             "libredwg-${LIBREDWG_VERSION}/test/test-data/sample_2000.dwg"
           python - <<'EOF'
           import glob, os
           from core import dwg
+          from core.dxf import read_dxf
           dwg._oda_installed = lambda: False
           print("converter:", dwg.converter(), dwg.libredwg_executable())
           assert dwg.libredwg_executable().endswith("dwg2dxf.exe")
           ok = 0
           for path in glob.glob("libredwg-*/test/test-data/*.dwg"):
-              f = dwg.read_drawing(open(path, "rb").read(), os.path.basename(path))
-              print(os.path.basename(path), len(f.pieces), f.problems[:1])
+              name = os.path.basename(path)
+              f = read_dxf(dwg.dwg_to_dxf(open(path, "rb").read()), name)
+              print(name, len(f.pieces), f.problems[:1])
               ok += bool(f.pieces) and not f.problems
           assert ok, "no sample DWG could be read"
           EOF
 
       - name: Commit bin/libredwg-win64
+        if: github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

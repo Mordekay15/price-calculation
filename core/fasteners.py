@@ -79,9 +79,3 @@ def page_fasteners(pages) -> list[tuple[str, int]]:
             out[name] = out.get(name, 0) + n
     return list(out.items())
 
-
-def pdf_fasteners(data: bytes, max_pages: int = 3) -> list[tuple[str, int]]:
-    """``[(name, kpl)]`` the drawing PDF calls out; [] when unreadable."""
-    from core.materials import pdf_pages
-
-    return page_fasteners(pdf_pages(data, max_pages))

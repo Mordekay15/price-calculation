@@ -1,6 +1,5 @@
 """The customer quote, pure (no Streamlit): its lines (a price per
-batch size for every part) and the files made from it: the quote PDF, the
-Excel export and the clean DXFs for production."""
+batch size for every part) and the clean DXFs for production made from it."""
 
 from __future__ import annotations
 
@@ -10,24 +9,18 @@ import zipfile
 from dataclasses import dataclass, field
 
 from core.batches import BatchPrice
-from core.work import BREAKDOWN
 
 
 @dataclass(frozen=True)
 class QuoteLine:
     """One part on the quote and its price at each batch size; or one
-    assembly, with ``parts`` saying what goes into it (e.g. "Pohja × 1") and
-    its prices ``core.assemblies.AssemblyPrice``."""
+    assembly (``is_assembly``), with its prices ``core.assemblies.AssemblyPrice``."""
 
     name: str
     material: str = ""
     thickness: str = ""
     prices: tuple[BatchPrice, ...] = ()
-    parts: tuple[str, ...] = ()
-
-    @property
-    def is_assembly(self) -> bool:
-        return bool(self.parts)
+    is_assembly: bool = False
 
 
 def quote_totals(lines: list[QuoteLine], n_sizes: int) -> list[float | None]:
@@ -42,149 +35,6 @@ def fmt_eur(value: float | None) -> str:
     if value is None:
         return ""
     return f"{value:,.2f} €".replace(",", " ").replace(".", ",")
-
-
-# ── PDF ───────────────────────────────────────────────────────────────────────
-
-def quote_pdf(lines: list[QuoteLine], sizes: list[int],
-              totals: list[float | None], *, show_material: bool = True,
-              per_card: bool = False) -> bytes:
-    """The quote as a PDF: one block of rows per part (a row per
-    batch size: quantity, unit price, sum) and the totals per batch size.
-    ``per_card``: each line priced once, at its own quantity (one total)."""
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.lib.units import mm
-    from reportlab.platypus import (Paragraph, SimpleDocTemplate, Spacer, Table,
-                                    TableStyle)
-
-    buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
-                            topMargin=16 * mm, bottomMargin=16 * mm,
-                            title="Tarjous")
-    styles = getSampleStyleSheet()
-    small = styles["Normal"].clone("small", fontSize=9, leading=11)
-    story = [Paragraph("<font size=18><b>Tarjous</b></font>", styles["Normal"]),
-              Spacer(1, 8 * mm),
-              Paragraph("<b>Tarjotut nimikkeet</b>", styles["Heading3"])]
-
-    rows = [["Nimike", "Määrä" if per_card else "Eräkoko", "Yksikköhinta",
-             "Summa (ALV 0 %)"]]
-    spans = []
-    for line in lines:
-        first = len(rows)
-        name = line.name
-        if show_material and (line.material or line.thickness):
-            name += f"<br/><font size=8 color='#555555'>{_esc(line.material)} " \
-                    f"{_esc(line.thickness)}{' mm' if line.thickness else ''}</font>"
-        if line.parts:
-            name += "<br/><font size=8 color='#555555'>Kokoonpano: " \
-                    f"{_esc(', '.join(line.parts))}</font>"
-        for i, p in enumerate(line.prices):
-            rows.append([Paragraph(name, small) if i == 0 else "", f"{p.qty}",
-                         fmt_eur(p.unit) or "–", fmt_eur(p.total) or "–"])
-        if len(line.prices) > 1:
-            spans.append(("SPAN", (0, first), (0, len(rows) - 1)))
-        spans.append(("LINEBELOW", (0, len(rows) - 1), (-1, len(rows) - 1), 0.25,
-                      colors.lightgrey))
-    table = Table(rows, colWidths=[78 * mm, 24 * mm, 34 * mm, 38 * mm], repeatRows=1)
-    table.setStyle(TableStyle([
-        ("FONTSIZE", (0, 0), (-1, -1), 9),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("LINEBELOW", (0, 0), (-1, 0), 0.75, colors.black),
-        ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        *spans,
-    ]))
-    story += [table, Spacer(1, 6 * mm)]
-
-    total_rows = [["Yhteensä" if per_card else "Yhteensä eräkoolla", "Summa (ALV 0 %)"]]
-    total_rows += [["Koko tarjous" if per_card else f"{q} kpl / nimike",
-                    fmt_eur(t) or "osa hinnoista puuttuu"]
-                   for q, t in zip(sizes, totals)]
-    tt = Table(total_rows, colWidths=[60 * mm, 50 * mm], hAlign="RIGHT")
-    tt.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 9),
-                            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                            ("ALIGN", (1, 0), (1, -1), "RIGHT"),
-                            ("LINEBELOW", (0, 0), (-1, 0), 0.75, colors.black)]))
-    story.append(tt)
-    story += [Spacer(1, 4 * mm),
-              Paragraph("Hinnat ilman arvonlisäveroa (ALV 0 %).", small)]
-    doc.build(story)
-    return buf.getvalue()
-
-
-def _esc(text: str | None) -> str:
-    return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-# ── Excel ─────────────────────────────────────────────────────────────────────
-
-def quote_xlsx(lines: list[QuoteLine], sizes: list[int], *, per_card: bool = False) -> bytes:
-    """The quote as an Excel workbook: "Tarjous" (a row per part and batch
-    size) and "Erittely" (the cost breakdown per piece). ``per_card``: one
-    row per part, at its own quantity ("Määrä")."""
-    from openpyxl import Workbook
-    from openpyxl.styles import Font
-
-    qty_head = "Määrä (kpl)" if per_card else "Eräkoko (kpl)"
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Tarjous"
-    header = ["Nimike", "Materiaali", "Paksuus (mm)", qty_head,
-              "Yksikköhinta (€)", "Summa (€, ALV 0 %)"]
-    ws.append(header)
-    for cell in ws[ws.max_row]:
-        cell.font = Font(bold=True)
-    for line in lines:
-        for p in line.prices:
-            ws.append([line.name, line.material, line.thickness, p.qty,
-                       _round(p.unit), _round(p.total)])
-
-    ws2 = wb.create_sheet("Erittely")
-    ws2.append(["Nimike", qty_head, "Materiaali €/kpl",
-                *(f"{phase} €/kpl" for phase in BREAKDOWN), "Asetus ym. €/kpl",
-                "Levyjä (ryhmä)", "Kpl-hinta €"])
-    for cell in ws2[1]:
-        cell.font = Font(bold=True)
-    for line in lines:
-        for p in line.prices:
-            blank = ("",) * (len(BREAKDOWN) + 1)
-            if line.is_assembly:
-                ws2.append([line.name, p.qty, "", *blank, "", _round(p.unit)])
-                continue
-            w = p.work
-            ws2.append([
-                line.name, p.qty, _round(p.material),
-                *((*map(_round, w.breakdown().values()), _round(w.batch_fixed / w.qty))
-                  if w is not None else blank),
-                p.sheets, _round(p.unit),
-            ])
-    sheets = [ws, ws2]
-    assemblies = [line for line in lines if line.is_assembly]
-    if assemblies:
-        ws3 = wb.create_sheet("Kokoonpanot")
-        sheets.append(ws3)
-        ws3.append(["Kokoonpano", qty_head, "Osat €/kok.", "Ostetut osat €/kok.",
-                    "Kokoonpanotyö €/kok.", "Yhteensä €/kok.", "Sisältö"])
-        for cell in ws3[1]:
-            cell.font = Font(bold=True)
-        for line in assemblies:
-            for p in line.prices:
-                ws3.append([line.name, p.qty, _round(p.parts), _round(p.bought),
-                            _round(p.work), _round(p.unit), ", ".join(line.parts)])
-    for sheet in sheets:
-        for col in sheet.columns:
-            width = max(len(str(c.value or "")) for c in col)
-            sheet.column_dimensions[col[0].column_letter].width = min(max(width + 2, 10), 40)
-    buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
-
-
-def _round(value: float | None) -> float | str:
-    return "" if value is None else round(value, 2)
 
 
 # ── Clean DXFs for production ─────────────────────────────────────────────────

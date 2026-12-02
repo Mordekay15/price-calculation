@@ -1,7 +1,7 @@
 """The quote in the UI: the bar above the tabs (the batch sizes and the live
 total at each batch size), and under each tab's results the price per
-batch size with the downloads: the quote PDF, the Excel export and, on the
-DXF tab, the clean DXFs for production (see ``core.batches``, ``core.quote``)."""
+batch size, the customer's view of the quote and, on the DXF tab, the clean
+DXFs for production (see ``core.batches``, ``core.quote``)."""
 
 from __future__ import annotations
 
@@ -23,9 +23,7 @@ from core.quote import (
     QuoteLine,
     clean_dxf_zip,
     fmt_eur,
-    quote_pdf,
     quote_totals,
-    quote_xlsx,
 )
 from core.sheet_cost import piece_costs
 from view import brand
@@ -185,15 +183,10 @@ def render_batch_prices(products: list[Product], prices: dict[str, float],
     priced: list[tuple[Assembly, dict, tuple]] = []     # for the breakdown
     units = {pid: [p.unit for p in by_part[pid]] for pid in by_part}
     tree = tree_prices(assemblies, units, sizes)
-    asm_names = {a.id: a.name for a in assemblies}
     for a in assemblies:
         priced.append((a, units, tree[a.id]))
     for a in tops(assemblies):
-        contents = tuple([f"{names.get(pid, '?')} × {n}" for pid, n in a.parts.items()]
-                         + [f"{asm_names[c]} × {n}" for c, n in a.children.items() if c in tree]
-                         + [f"{b.name} × {b.qty}" for b in a.bought])
-        prices = tuple(tree[a.id])
-        lines.append(QuoteLine(a.name, prices=prices, parts=contents or ("—",)))
+        lines.append(QuoteLine(a.name, prices=tuple(tree[a.id]), is_assembly=True))
         # Each row is what it adds to one assembly (kpl/kok. × €/kpl), so the
         # rows add up to the assembly's €/kpl; its quantity is per batch.
         subs.append(_assembly_rows(a, 1, {x.id: x for x in assemblies}, tree, units, names,
@@ -228,21 +221,6 @@ def render_batch_prices(products: list[Product], prices: dict[str, float],
         _render_table(lines, subs, sizes, lead)
     _render_breakdown(costs, names, by_part, priced, sizes, rates, key, folded=table)
 
-    stem = "tarjous"
-    c1, c2, c3 = st.columns([2, 2, 3])
-    show_material = c3.checkbox("Näytä materiaali PDF:ssä", value=True,
-                                key=f"quote_pdf_mat_{key}")
-    pdf = _file(lambda: quote_pdf(lines, sizes, line_totals, show_material=show_material,
-                                  per_card=per_card()), "reportlab", c1)
-    if pdf is not None:
-        c1.download_button("Lataa tarjous-PDF", type="primary", key=f"quote_pdf_{key}",
-                           data=pdf, file_name=f"{stem}.pdf", mime="application/pdf")
-    xlsx = _file(lambda: quote_xlsx(lines, sizes, per_card=per_card()), "openpyxl", c2)
-    if xlsx is not None:
-        c2.download_button("Excel-vienti", key=f"quote_xlsx_{key}",
-                           data=xlsx, file_name=f"{stem}.xlsx",
-                           mime="application/vnd.openxmlformats-officedocument."
-                                "spreadsheetml.sheet")
     _render_customer_view(lines, sizes, line_totals, key)
     if clean_parts:
         _render_clean_dxfs(clean_parts, key)
@@ -251,7 +229,7 @@ def render_batch_prices(products: list[Product], prices: dict[str, float],
 
 def _render_customer_view(lines: list[QuoteLine], sizes: list[int],
                           totals: list[float | None], key: str) -> None:
-    """The quote as the customer gets it in the PDF: each line's €/kpl at each batch size and the totals."""
+    """The quote as the customer sees it: each line's €/kpl at each batch size and the totals."""
     with st.expander("Esikatsele tarjous asiakkaan näkymänä"):
         rows = []
         for line in lines:
@@ -268,16 +246,6 @@ def _render_customer_view(lines: list[QuoteLine], sizes: list[int],
                         for q, t in zip(sizes, totals)}})
         st.dataframe(rows, hide_index=True, width="stretch", key=f"quote_preview_{key}")
         st.caption("ALV 0 %")
-
-
-def _file(make, package: str, slot) -> bytes | None:
-    """A download's bytes; None, with a note in ``slot``, when the package
-    that makes it isn't installed (the prices still show)."""
-    try:
-        return make()
-    except ModuleNotFoundError:
-        slot.caption(f":orange[Asenna {package}: `pip install -r requirements.txt`]")
-        return None
 
 
 def _render_clean_dxfs(parts: list[CleanPart], key: str) -> None:

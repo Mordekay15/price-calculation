@@ -19,8 +19,10 @@ from core.sheet_cost import (
     scales_evenly,
     sheet_eur,
 )
+from core.suppliers import monitor_stock
 from core.sparrow import (
     NESTING_ANGLES,
+    Cancelled,
     PARALLEL_RUNS,
     find_executable,
     part_from_shape,
@@ -33,13 +35,20 @@ from view.drawing import draw_sparrow_layout, orientation_svg
 from view.dxf_files import source_cards
 from view.quote import render_batch_prices
 from view.sheet_usage import render_group
-from view.sparrow_progress import SparrowProgress, run_with_progress
+from view.sparrow_progress import (
+    SparrowProgress,
+    background_running,
+    render_background,
+    run_with_progress,
+)
 from view.ui import headless, is_headless, st
 
 _CACHE = "dxf_sparrow_cache"    # {signature: computed group}
 _RUNS = "dxf_sparrow_runs"      # {instance key: SparrowResult}, every Sparrow run so far
 _RUNS_MAX = 2000                # the oldest runs are forgotten past this
 _RENEST = "dxf_sparrow_renest"  # {signature} of groups to re-nest on this run
+_RUNNING = "dxf_sparrow_running"  # {instance key: Event}, the Sparrow runs going on
+_RUNS_LOCK = "dxf_sparrow_runs_lock"
 
 
 @dataclass(frozen=True)
@@ -112,7 +121,10 @@ def _render_nesting(products, n_parts, lookup, nest_mode, sheet, margin_pct):
     settings = _Settings(nest_mode, sheet, int(time_limit), margin_pct, lookup)
     cache: dict = st.session_state.setdefault(_CACHE, {})
     n_new, n_stale = _count_pending(groups, settings, cache)
-    run, update = _render_run_buttons(c_run, c_update, n_new, n_stale, len(groups))
+    run, update = _render_run_buttons(c_run, c_update, n_new, n_stale, len(groups),
+                                      busy=background_running())
+    if not is_headless():
+        render_background()     # a nesting going on in the background, if any
     st.divider()  # the run buttons above, the results below
     renest = st.session_state.pop(_RENEST, set())
     replanned, priced = _show(groups, settings, cache, _nester(lookup, settings, exe),
@@ -153,17 +165,18 @@ def _count_pending(groups, settings: _Settings, cache: dict) -> tuple[int, int]:
 
 
 def _render_run_buttons(c_run, c_update, n_new: int, n_stale: int,
-                        n_groups: int) -> tuple[bool, bool]:
+                        n_groups: int, *, busy: bool = False) -> tuple[bool, bool]:
     """The two buttons, which never overlap: the first nests only groups with
     no result, the second (shown only when needed) only results made with
     other Sparrow settings. A group's own button re-nests just that group.
+    Both wait while a nesting goes on in the background (``busy``).
     Returns ``(run, update)`` — whether each was clicked."""
     run = c_run.button(_run_label(n_new, n_stale, n_groups), key="dxf_sparrow_run",
-                       type="primary", disabled=n_new == 0,
+                       type="primary", disabled=n_new == 0 or busy,
                        help="Laskee vain osat, joilla ei vielä ole tulosta. Jo "
                             "laskettuihin ei kosketa.")
     update = n_stale > 0 and c_update.button(
-        f"Päivitä eri asetuksilla lasketut ({n_stale})", key="dxf_sparrow_update",
+        f"Päivitä eri asetuksilla lasketut ({n_stale})", key="dxf_sparrow_update", disabled=busy,
         help="Laskee nykyisillä asetuksilla uudelleen kaikki tulokset, jotka on "
              "laskettu eri asetuksilla. Yksittäisen osan voi päivittää sen omasta "
              "painikkeesta.")
@@ -209,10 +222,12 @@ def _sig(key: tuple, products: list[Product], settings: _Settings) -> str:
 
 
 def _pricing(lookup: dict, key: tuple, margin_pct: float) -> dict:
-    """What a result was priced with: material, thickness, €/tn by size, margin."""
+    """What a result was priced with: material, thickness, €/tn by size,
+    margin, and the sheets in stock by size (Monitor's: they cap the plan)."""
     return {"material": key[0], "thickness_mm": parse_thickness_mm(key[1]),
             "prices": price_by_size(lookup, key[0], key[1]),
-            "margin_pct": margin_pct}
+            "margin_pct": margin_pct,
+            "stock": monitor_stock(key[0], key[1])}
 
 
 def _sheet_eur(pricing: dict) -> dict:
@@ -229,8 +244,9 @@ def _priced(entry: dict, now: dict):
     was = entry.get("pricing")
     if was == now or entry["result"] is None:
         return entry["result"]
-    if was is None or not scales_evenly(_sheet_eur(was), _sheet_eur(now)):
-        return None
+    if (was is None or was.get("stock") != now.get("stock")
+            or not scales_evenly(_sheet_eur(was), _sheet_eur(now))):
+        return None             # other prices or stock: another plan may be best
     return reprice(entry["result"], material=now["material"], thickness_mm=now["thickness_mm"],
                    base_ppt=now["prices"], margin_pct=now["margin_pct"])
 
@@ -262,6 +278,11 @@ def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = F
     progress = SparrowProgress()
     # Taken here: the nesting runs in a worker thread, which has no session.
     runs: dict = st.session_state.setdefault(_RUNS, {})
+    # Kept for the session, not this page run: a nesting left running in the
+    # background (``view.sparrow_progress``) and the next click's nesting
+    # share them, so a question already running is waited for, not run twice.
+    lock: threading.Lock = st.session_state.setdefault(_RUNS_LOCK, threading.Lock())
+    running: dict[str, threading.Event] = st.session_state.setdefault(_RUNNING, {})
 
     def key_of(instance, separation) -> str:
         return hashlib.sha1(json.dumps([instance, separation, settings.time_limit],
@@ -270,12 +291,14 @@ def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = F
     # Sheet sizes are nested at once (``PARALLEL_RUNS``), and sizes with the
     # same short side often ask the same question (all the parts on the same
     # strip): a question already running is waited for, not run twice.
-    lock = threading.Lock()
-    running: dict[str, threading.Event] = {}
+    # ``cancel`` is set by the stop button (see ``view.sparrow_progress``).
+    cancel = threading.Event()
 
     def run_fn(instance, *, separation):
         key = key_of(instance, separation)
         while True:
+            if cancel.is_set():
+                raise Cancelled
             with lock:
                 if key in runs:
                     return runs[key]
@@ -283,11 +306,11 @@ def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = F
                 if other is None:
                     running[key] = threading.Event()
                     break
-            other.wait()                # then remembered, or failed: run it here
+            other.wait(0.5)             # then remembered, or failed: run it here
         try:
             progress.run_started()
             result = run_sparrow(instance, executable=exe, time_limit_sec=settings.time_limit,
-                                 min_item_separation=separation)
+                                 min_item_separation=separation, cancel=cancel)
             if result.ok:               # a failed run (say a timeout) is tried again
                 with lock:
                     runs[key] = result
@@ -312,7 +335,8 @@ def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = F
         parts, areas = _parts_for_group(prods)
         args = (lookup, material, thickness, thickness_mm, parts)
         kwargs = dict(margin_pct=settings.margin_pct, edges=settings.sheet.gaps(),
-                      rankavali_mm=settings.sheet.rankavali_mm)
+                      rankavali_mm=settings.sheet.rankavali_mm,
+                      stock=monitor_stock(material, thickness) or None)
         if remembered_only:
             try:
                 result = sparrow_options(*args, run_fn=remembered, renest_fn=run_fn,
@@ -321,7 +345,8 @@ def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = F
                 return None
         else:
             result = run_with_progress(progress, _group_label(key, prods), sparrow_options,
-                                       *args, run_fn=run_fn, parallel=PARALLEL_RUNS, **kwargs)
+                                       *args, cancel=cancel, run_fn=run_fn,
+                                       parallel=PARALLEL_RUNS, **kwargs)
         return {"result": result, "parts": parts, "areas": areas,
                 "nesting": settings.nesting(),
                 "pricing": _pricing(lookup, key, settings.margin_pct)}

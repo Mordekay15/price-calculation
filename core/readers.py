@@ -31,7 +31,7 @@ def _material_facts(text: str, file_id: str, page: int | None = None,
     """One fact per material line: ``material`` when it names one (with the
     thickness it gives, if any), else ``thickness``."""
     out = []
-    for h in extract_hints(text, file_id):
+    for h in extract_hints(text, file_id, field=strength == "field"):
         t = float(h.thickness_mm) if h.thickness_mm else None
         if h.family:
             out.append(Fact("material", {"family": h.family, "grade": h.grade, "thickness_mm": t},

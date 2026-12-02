@@ -104,10 +104,8 @@ part at every batch size and shows the quote's total at each one.
   rate.
 - Work is `work_cost` at `q`, so the batch costs are shared over `q`. The
   sheet minimum is applied over that batch size's sheets.
-- **Lataa tarjous-PDF** makes the customer quote (reportlab). The material
-  column can be hidden. **Excel-vienti** writes a sheet `Tarjous` (one row
-  per part and batch size) and a sheet `Erittely` (material and each work
-  cost per piece).
+- **Esikatsele tarjous asiakkaan näkymänä** shows the quote as the customer
+  sees it. The app makes no quote files (PDF or Excel).
 - On the DXF tab, **Lataa puhtaat DXF:t tuotantoon** zips one clean DXF per
   part. Each file is R2010 in mm and has only the outline, holes and open cuts,
   on layer `CUT`. Bend lines and other markings can be added on `MARKING`.
@@ -176,6 +174,21 @@ Cones, rolled parts and hems are not supported: such a part is marked as not
 sheet, and a DXF of it is needed. Without `cadquery-ocp`, STEP files are only
 attached to the cards by part number.
 
+**Read in a worker process.** Open CASCADE is native code, so a damaged or
+huge model could hang it or crash the process it runs in, which would stop
+the page for everyone on the server. A dropped model is therefore read and
+unfolded in a new Python process (`core/step_worker.py`, run as `python -m
+core.step_worker`), and so is each 3D view. A job past its time limit is
+killed, and a crashed one ends only its own process: the model then shows
+*STEP-mallin lukeminen keskeytettiin…* or *…epäonnistui* and its parts get no
+cards. The 3D bodies stay in the worker; only the BOM, the flats and the
+preview mesh come back.
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `STEP_READ_TIMEOUT_S` | 300 | seconds to read and unfold one model |
+| `STEP_MESH_TIMEOUT_S` | 120 | seconds to make one body's 3D view |
+
 ## A ZIP of item folders
 
 A dropped **ZIP** is unpacked (`core/archive.py`), ZIPs inside it too, and its
@@ -207,9 +220,7 @@ factor). The 580-07 RFQ (1,020 files) takes about 0.9 GB.
 ## Assemblies (Kokoonpanot)
 
 Parts sold together are one **assembly** (`core/assemblies.py`,
-`view/assemblies.py`), shown as one line on the quote, PDF and Excel. The
-Excel export gets a **Kokoonpanot** sheet with each assembly's parts, bought
-parts, work and contents.
+`view/assemblies.py`), shown as one line on the quote.
 
 - **From a STEP assembly.** A dropped STEP file of several parts becomes an
   assembly automatically. Its sheet parts are the cards they are on, with the
@@ -267,6 +278,9 @@ the PDFs and the DXF texts that names one; the thickness from "PL 3", "t = 2",
 steels (S235, S355MC…), cold-rolled (DC01…), hot-dip galvanised (DX51D+Z275,
 HDG, kuumasinkitty; the coating picks the price-list row), stainless and
 acid-proof (1.4301, AISI 316…), aluminium (EN AW-5754…), copper and brass.
+A bare grade number (304, 316, 1050, 5754…) is also a common dimension, so it
+counts only in the Material field or next to its metal ("RST 316", "Alu
+5754"): a "304 mm" dimension names no material.
 Grades are matched to the price list's materials, and thicknesses must be in
 the price list (±0.05 mm).
 
@@ -281,6 +295,10 @@ material you clear stays clear.
 pip install -r requirements.txt
 streamlit run app.py
 ```
+
+`requirements.txt` pins every package to an exact version that was tested
+together, so a server set up today installs the same as one set up next year.
+To update a package: change its version there, run the tests, then deploy.
 
 The DXF tab needs the Sparrow executable (see below).
 
@@ -373,6 +391,14 @@ Two environment variables override it:
 |---|---|---|
 | `SPARROW_PARALLEL` | cores ÷ 2 (3 on the Windows server, set by `deploy/setup-server.ps1`) | Sparrow runs at once, for the whole app |
 | `SPARROW_THREADS` | Sparrow's own (3) | `--workers` of every run |
+
+**Stopping and leaving a run.** While the nesting runs, **Keskeytä laskenta**
+under its progress bar stops it: the Sparrow processes are killed at once and
+the page says so until the next run. Any other click (another screen, a card)
+doesn't wait for the run: the page answers at once and the run goes on in the
+background, shown on **2 · Nestaus** with its own progress bar and stop button
+(the calculate buttons wait meanwhile). When it ends, the page is drawn again
+and the groups it finished appear without the button (`view/sparrow_progress.py`).
 
 The DXF tab remembers every successful run for the session: the same question
 (parts, strip, cut gap, search time) is answered without running Sparrow
@@ -475,7 +501,7 @@ core/                   pure logic, no Streamlit
   sheet_cost.py         price every sheet size (SheetOption), grouping, per-piece cost
   work.py               work: laser table, cutting / bends / threads / welding / setup, sheet minimum
   batches.py            prices per batch size from one nesting
-  quote.py              quote PDF, Excel export, clean DXFs and their ZIP
+  quote.py              quote lines and totals, clean DXFs and their ZIP
   assemblies.py         assemblies: parts × kpl/kokoonpano, subassemblies, bought parts, work
   linking.py            part numbers from file names; files → parts by name or text
   archive.py            dropped ZIPs: files folder by folder, nested ZIPs, Finnish names
@@ -484,6 +510,7 @@ core/                   pure logic, no Streamlit
   items.py              one card per part (Item, PartSource): grouping its files, choosing the shape
   materials.py          material/thickness hints, the Material field, proposals
   step.py               STEP: BOM with quantities, sheet unfolding, a flat's card file, 3D mesh
+  step_worker.py        STEP models read in a separate process with a time limit
   programs.py           repeatable programs: the kit search both packers share
   cutting_stock.py      the fewest-sheets plan: candidate sheets + integer program
   rect_nesting.py       bounding-box packer (manual tab)
@@ -536,7 +563,13 @@ For each group of parts that share a material and thickness,
    programs is left out. A size the
    parts don't fit says which part is too big, e.g. *ITM-072558 (3059 mm) ei
    mahdu*.
-3. Charge the sheets: sheets × sheet weight × price per tonne × (1 + margin).
+3. Charge the sheets: sheets × one sheet's price × (1 + margin). A Monitor
+   sheet's price is Monitor's own; a supplier PDF's is its price per tonne ×
+   the sheet's weight (prices are stored per tonne so both share one lookup).
+   For a Monitor material, a size can't use more sheets than Monitor has in
+   stock (**Varastossa (kpl)**): a plan that would is marked *varasto ei
+   riitä* and passed over, and the plan cut from several sizes takes the
+   missing sheets from the other sizes of the same material and thickness.
    The last sheet is charged only in part: the packers fill it from one end,
    and the share of its length the parts reach is rounded up to the next
    25 % (**Viimeinen levy** in the table). The rest is a remnant that goes
@@ -652,7 +685,8 @@ The app is built on `core/model.py`; data flows one way:
    `ReadResult` of FlatShapes and Facts, kept per file in `view/files.py`:
    - DXF: read when dropped.
    - DWG: converted (`DwgConversion`), then read exactly like a DXF.
-   - STEP: through `view/bom.py`, with the K factor; each sheet body becomes
+   - STEP: through `view/bom.py`, with the K factor, in a worker process
+     (`core/step_worker.py`); each sheet body becomes
      a FlatShape, checked and laid along its length like a DXF part. The
      model is kept only as its file's ReadResult.
    - PDF: read the first time something asks (text, Material field,
@@ -748,7 +782,6 @@ ring-shaped part, so keep frames on their own layer.
 | Sparrow settings or the fixed-sheet search | `core/sparrow.py` |
 | Inputs shared by both tabs | `view/common.py` |
 | Colours and layout drawings | `view/drawing.py` |
-| The quote PDF or Excel layout | `core/quote.py` |
 | Material grades that are recognised | `_GRADES` in `core/materials.py` |
 | How STEP bodies are unfolded, or the default K factor | `core/step.py` |
 | How an assembly is priced | `core/assemblies.py` |

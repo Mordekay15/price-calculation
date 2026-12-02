@@ -339,12 +339,37 @@ def test_run_sparrow_passes_the_thread_count(monkeypatch, tmp_path):
 
     seen = {}
 
-    def fake_run(args, **kw):
+    def fake_popen(args, **kw):
         seen["args"] = args
         raise OSError("not started")
 
-    monkeypatch.setattr(sp.subprocess, "run", fake_run)
+    monkeypatch.setattr(sp.subprocess, "Popen", fake_popen)
     run_sparrow({"items": []}, executable="sparrow", threads=2)
     assert seen["args"][-2:] == ["--workers", "2"]
     run_sparrow({"items": []}, executable="sparrow", threads=None)
     assert "--workers" not in seen["args"]
+
+
+def test_a_stopped_run_kills_sparrow(tmp_path):
+    """The stop button sets ``cancel``: the running Sparrow is killed at once
+    and the run raises ``Cancelled``; a run asked after that never starts."""
+    import os
+    import sys
+    import threading
+    import time
+
+    from core.sparrow import Cancelled
+
+    if os.name == "nt":
+        pytest.skip("uses a shell script as Sparrow")
+    slow = tmp_path / "slow_sparrow"
+    slow.write_text(f"#!/bin/sh\nexec {sys.executable} -c 'import time; time.sleep(60)'\n")
+    slow.chmod(0o755)
+    cancel = threading.Event()
+    threading.Timer(0.5, cancel.set).start()
+    start = time.monotonic()
+    with pytest.raises(Cancelled):
+        run_sparrow({"items": []}, executable=str(slow), time_limit_sec=60, cancel=cancel)
+    assert time.monotonic() - start < 5
+    with pytest.raises(Cancelled):
+        run_sparrow({"items": []}, executable=str(slow), cancel=cancel)

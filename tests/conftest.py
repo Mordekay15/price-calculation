@@ -25,3 +25,12 @@ def drawing():
         doc.header["$INSUNITS"] = units
         return doc, doc.modelspace()
     return make
+
+
+@pytest.fixture(autouse=True)
+def _plan_in_this_process(monkeypatch):
+    """Plans run here, not in a process of their own (``best_plan``): a fresh
+    process per plan would slow every test. test_cutting_stock checks the
+    process on its own."""
+    import core.cutting_stock as cs
+    monkeypatch.setattr(cs, "_IN_PROCESS", False)

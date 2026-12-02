@@ -1,10 +1,9 @@
-"""The quote's files: PDF, Excel and the clean DXFs."""
+"""The quote: its lines, prices and the clean DXFs."""
 
 import io
 import zipfile
 
 import ezdxf
-import openpyxl
 
 from core.batches import BatchPrice
 from core.work import WorkCost
@@ -15,8 +14,6 @@ from core.quote import (
     clean_dxf_zip,
     dxf_file_name,
     fmt_eur,
-    quote_pdf,
-    quote_xlsx,
 )
 
 SQUARE = [(0, 0), (100, 0), (100, 50), (0, 50)]
@@ -41,30 +38,6 @@ def test_line_prices():
     assert a.unit == 30.0
     assert b.unit == 8.0 and b.total == 80.0
     assert _lines()[1].prices[0].unit is None
-
-
-def test_quote_pdf_is_a_pdf():
-    data = quote_pdf(_lines(), [1, 10], [30.0, None])
-    assert data.startswith(b"%PDF")
-    assert quote_pdf(_lines(), [1, 10], [30.0, None],
-                     show_material=False).startswith(b"%PDF")
-
-
-def test_quote_xlsx_opens_with_both_sheets():
-    wb = openpyxl.load_workbook(io.BytesIO(quote_xlsx(_lines(), [1, 10])))
-    assert wb.sheetnames == ["Tarjous", "Erittely"]
-    values = [c.value for row in wb["Tarjous"].iter_rows() for c in row]
-    assert "osa_1" in values
-    assert [c.value for c in wb["Tarjous"][1]][0] == "Nimike"      # no header fields
-
-
-def test_a_quote_priced_per_card_says_maara_not_erakoko():
-    # Määrät: Määrä: one row per part, at its own quantity, and one total.
-    lines = [QuoteLine("osa_1", "S355MC", "2", (BatchPrice(7, 5.0, WorkCost(7, cutting=2.0), 1),))]
-    wb = openpyxl.load_workbook(io.BytesIO(quote_xlsx(lines, [1], per_card=True)))
-    assert [c.value for c in wb["Tarjous"][1]][3] == "Määrä (kpl)"
-    assert [c.value for c in wb["Tarjous"][2]][3] == 7
-    assert quote_pdf(lines, [1], [49.0], per_card=True).startswith(b"%PDF")
 
 
 def test_dxf_file_name_template():

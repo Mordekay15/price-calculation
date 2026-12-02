@@ -15,7 +15,6 @@ from view.ui import st
 
 INPUTS = "inputs"       # {file id: InputFile}, in drop order
 RESULTS = "results"     # {file id: ReadResult}, each file read once
-KEYS = (INPUTS, RESULTS)
 
 
 def inputs() -> dict[str, InputFile]:

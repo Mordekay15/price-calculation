@@ -155,6 +155,9 @@ _KEPT = ("upload_", "copper_", "manual_route", "menu", "dxf_inbox", BATCHES_KEY)
 def clear_all() -> None:
     """Everything of the quote at once: the files, the cards, the nesting, the
     batch sizes and the calculator (and any "Kumoa" still offered)."""
+    from view.sparrow_progress import stop_background
+
+    stop_background()       # a nesting left running would nest the old parts
     ss = st.session_state
     for key in [k for k in ss.keys() if isinstance(k, str)]:
         if not key.startswith(_KEPT):

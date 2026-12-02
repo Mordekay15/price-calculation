@@ -179,7 +179,7 @@ def _step_preview(card_id: str, doc_id: str) -> None:
 
     part = bom.single_part(doc_id)
     if part is not None and st.toggle(f"Näytä 3D: {part.name}", key=f"dxf_doc_3d_{card_id}_{doc_id}"):
-        bom.render_3d(lambda: bom.shapes(doc_id)[part.key], f"{card_id}:{doc_id}")
+        bom.render_3d(lambda: bom.body_mesh(doc_id, part.key), f"{card_id}:{doc_id}")
 
 
 def _preview(doc_id: str, load) -> bytes | None:

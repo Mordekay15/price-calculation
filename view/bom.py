@@ -27,24 +27,28 @@ def is_step(name: str) -> bool:
 
 def add_model(file_id: str, name: str, data: bytes) -> step.StepModel:
     """Read a dropped STEP file with the STEP reader (``core.readers``): its
-    parts, each one unfolded with the K factor. The 3D bodies are let go
-    after unfolding when the file is kept (``view.files``): they are read
-    again for a 3D view or a new K factor (see ``shapes``)."""
+    parts, each one unfolded with the K factor. A kept file (``view.files``)
+    is read in a worker process with a time limit (``core.step_worker``), so
+    a model that hangs or crashes Open CASCADE stops only its own reading;
+    its 3D bodies stay there, and the file is read again for a 3D view or a
+    new K factor. A model given without its file keeps its bodies."""
+    from core import step_worker
     from core.readers import read_step_file
     from view import files
 
-    res = read_step_file(data, file_id, name, st.session_state.get(K_FACTOR))
-    model = res.record[0]
-    files.keep(file_id, res)
+    k = st.session_state.get(K_FACTOR)
     if files.get(file_id) is not None:
-        for p in model.parts:
-            p.shape = None
-    return model
+        res = step_worker.read_step_file(data, file_id, name, k)
+    else:
+        res = read_step_file(data, file_id, name, k)
+    files.keep(file_id, res)
+    return res.record[0]
 
 
 def shapes(file_id: str) -> dict:
-    """A model's 3D bodies by part key, read again from its file if they
-    were let go."""
+    """A model's 3D bodies by part key, read again from its file (in this
+    process) if they were let go. The page itself uses ``body_mesh`` and
+    ``refold``, which read a kept file in a worker process."""
     from view import attachments
 
     parts = models()[file_id]["model"].parts
@@ -128,16 +132,15 @@ def _keys(m: dict, part: step.StepPart) -> set[str]:
 
 def refold(k: float) -> None:
     """Unfold every model again with a new K factor (its cards' shapes with
-    it)."""
-    from core.readers import read_step_file, step_result, unfold_all
+    it), a kept file in a worker process (see ``add_model``)."""
+    from core import step_worker
+    from core.readers import step_result, unfold_all
     from view import files
 
     for file_id, m in models().items():
         f = files.get(file_id)
         if f is not None and f.load is not None:
-            res = read_step_file(f.load(), file_id, m["name"], k)
-            for p in res.record[0].parts:
-                p.shape = None
+            res = step_worker.read_step_file(f.load(), file_id, m["name"], k)
         else:       # a model given without its file keeps its bodies
             res = step_result(m["model"], unfold_all(m["model"], k, shapes(file_id)), file_id)
         files.keep(file_id, res)
@@ -217,14 +220,36 @@ def _render_preview_picker(file_id: str, m: dict, parts: list[step.StepPart]) ->
     if st.toggle("Näytä 3D", key=f"dxf_step_3d_{file_id}"):
         key = st.selectbox("Osa", list(names), format_func=names.get,
                            key=f"dxf_step_pick_{file_id}")
-        render_3d(lambda: shapes(file_id)[key], f"{file_id}:{key}")
+        render_3d(lambda: body_mesh(file_id, key), f"{file_id}:{key}")
 
 
 # ── 3D and the card ───────────────────────────────────────────────────────────
 
-def render_3d(shape, cache_key: str) -> None:
-    """The body as a shaded 3D view you can turn (plotly). ``shape()`` gives
-    the body (read only when its mesh isn't made yet)."""
+def body_mesh(file_id: str, key: str) -> tuple[list, list, list]:
+    """``(vertices, triangles, edge lines)`` of a model's body for the 3D
+    view: made in a worker process from the kept file (see ``add_model``),
+    or here from the bodies of a model given without its file. Raises
+    ``core.step_worker.StepJobError``."""
+    from core import step_worker
+    from view import files
+
+    f = files.get(file_id)
+    if f is not None and f.load is not None:
+        return step_worker.mesh(f.load(), models()[file_id]["name"], key)
+    body = shapes(file_id)[key]
+    return (*step.mesh(body), step.outline(body))
+
+
+# Meshes kept per session for the 3D views, the oldest dropped past this.
+_MESHES_MAX = 20
+
+
+def render_3d(make_mesh, cache_key: str) -> None:
+    """The body as a shaded 3D view you can turn (plotly). ``make_mesh()``
+    gives ``(vertices, triangles, edge lines)`` (see ``body_mesh``), made
+    only when the mesh isn't kept yet."""
+    from core.step_worker import StepJobError
+
     try:
         import plotly.graph_objects as go
     except ImportError:
@@ -232,8 +257,14 @@ def render_3d(shape, cache_key: str) -> None:
         return
     cache = st.session_state.setdefault("dxf_step_meshes", {})
     if cache_key not in cache:
-        body = shape()
-        cache[cache_key] = (*step.mesh(body), step.outline(body))
+        try:
+            with st.spinner("Tehdään 3D-näkymää…"):
+                cache[cache_key] = make_mesh()
+        except StepJobError as exc:
+            st.caption(str(exc))
+            return
+        while len(cache) > _MESHES_MAX:
+            cache.pop(next(iter(cache)))
     verts, tris, lines = cache[cache_key]
     if not tris:
         st.caption("Mallista ei voitu tehdä 3D-näkymää.")
@@ -275,7 +306,7 @@ def render_card_model(card: str, source_ids: list[str]) -> None:
         with st.expander(f"STEP: {m['name']} · {part.qty} kpl mallissa"):
             if st.toggle("Näytä 3D", key=f"dxf_step_card_3d_{card}_{sid}"):
                 file_id = sid.split(_SEP, 1)[0]
-                render_3d(lambda: shapes(file_id)[part.key], sid)
+                render_3d(lambda: body_mesh(file_id, part.key), sid)
 
 
 def single_part(file_id: str) -> step.StepPart | None:

@@ -83,6 +83,8 @@ class SheetOption:
     partial_index: int | None = None
     min_share: float = 1.0
     last_share: float = 1.0
+    # Needs more sheets of a size than are in stock (see ``compute_options``).
+    short: bool = False
 
     @property
     def ok(self) -> bool:
@@ -93,6 +95,17 @@ class SheetOption:
         if self.mix:
             return sum(o.sheet_kg for o in self.mix)
         return self.sheet_weight_kg * self.sheets_charged
+
+    @property
+    def base_sheet_eur(self) -> float:
+        """One sheet at its list price (a Monitor sheet price, or a price
+        list's €/tn × the sheet's weight)."""
+        return self.base_ppt * self.sheet_weight_kg / 1000
+
+    @property
+    def sheet_price_eur(self) -> float:
+        """One sheet with the margin: what each sheet bought is charged at."""
+        return self.adjusted_ppt * self.sheet_weight_kg / 1000
 
     @property
     def sheets_charged(self) -> float:
@@ -241,6 +254,7 @@ def compute_options(
     on_progress=None,
     mix=None,
     workers: int = 1,
+    stock: dict[tuple[int, int], float] | None = None,
 ) -> GroupCost | None:
     """Price every sheet size of one material + thickness; None when there are
     no pieces or no priced size.
@@ -260,7 +274,13 @@ def compute_options(
 
     ``workers`` sizes are packed at once (threads: worth it when ``pack``
     waits on a solver process, as Sparrow's does); the options keep the
-    sizes' order either way. ``on_progress("size_done", ...)`` follows each.
+    sizes' order either way. ``on_progress("size_done", ...)`` follows each,
+    and ``on_progress("mix")`` comes before the plan over several sizes.
+
+    ``stock`` (sheets in stock by size, Monitor's) marks an option that needs
+    more sheets of a size than there are as ``short`` (``cheapest_index``
+    then passes it over), and caps each size in the mixed plan
+    (``mix(prices, limits)``), so the sheets a size lacks come from the others.
     """
     candidates = size_prices(lookup, material, thickness)
     if n_pieces <= 0 or not candidates:
@@ -305,13 +325,24 @@ def compute_options(
                for packing in packings]
 
     if mix is not None:
-        plan = mix([sheet_eur(sw, sh, ppt, thickness_mm, material, margin_pct)
-                    for sw, sh, ppt in candidates])
+        if on_progress is not None:
+            on_progress("mix")
+        prices = [sheet_eur(sw, sh, ppt, thickness_mm, material, margin_pct)
+                  for sw, sh, ppt in candidates]
+        if stock:
+            plan = mix(prices, [int(stock[(sw, sh)] + 1e-9) if (sw, sh) in stock else None
+                                for sw, sh, _ in candidates])
+        else:
+            plan = mix(prices)
         if plan:
             # Whole sheets only: a plan of several sizes would leave a remnant of each.
             parts = [priced(*candidates[i], packing, area, partial=False)
                      for i, packing, area in plan]
             options.append(_mixed(parts, part_area_mm2, pieces_kg))
+    if stock:
+        for o in options:
+            o.short = any(m.ok and (m.sw, m.sh) in stock and m.sheets_needed > stock[(m.sw, m.sh)]
+                          for m in (o.mix or [o]))
     return GroupCost(options, n_pieces, pieces_kg, part_area_mm2)
 
 
@@ -341,14 +372,17 @@ def sheet_eur(sw: int, sh: int, price_per_tonne: float, thickness_mm: float,
 
 def _price(option: SheetOption, base_ppt: float, margin_pct: float, thickness_mm: float,
            material: str, pieces_kg: float) -> SheetOption:
-    """``option`` (its sheets already counted) priced at ``base_ppt`` €/tn
-    plus the margin. Its ``bill_rate_ppt`` is the rate against the piece
-    weight, so the pieces summary adds up to the sheet total."""
+    """``option`` (its sheets already counted) priced per sheet: the sheets
+    charged × one sheet's price with the margin. Prices are stored per tonne
+    (``base_ppt``) so every price list shares one lookup; a sheet's price is
+    that × its weight, which for a Monitor sheet is Monitor's own price. Its
+    ``bill_rate_ppt`` spreads the total over the pieces by weight, so the
+    pieces summary adds up to the sheet total."""
     option.base_ppt = base_ppt
     option.adjusted_ppt = base_ppt * (1 + margin_pct / 100)
     if option.ok:
         option.sheet_weight_kg = weight_kg(option.sw * option.sh, thickness_mm, material)
-        option.total_eur = option.adjusted_ppt * (option.sheet_kg / 1000)
+        option.total_eur = option.sheet_price_eur * option.sheets_charged
         option.bill_rate_ppt = (option.adjusted_ppt * (option.sheet_kg / pieces_kg)
                                 if pieces_kg else option.adjusted_ppt)
     return option
@@ -377,7 +411,8 @@ def reprice(result: GroupCost, *, material: str, thickness_mm: float,
         return _price(replace(o), base_ppt.get((o.sw, o.sh), o.base_ppt), margin_pct,
                       thickness_mm, material, pieces_kg)
 
-    options = [_mixed([priced(m) for m in o.mix], result.part_area_mm2, pieces_kg)
+    options = [replace(_mixed([priced(m) for m in o.mix], result.part_area_mm2, pieces_kg),
+                       short=o.short)
                if o.mix else priced(o) for o in result.options]
     return replace(result, options=options, pieces_kg=pieces_kg)
 
@@ -403,12 +438,13 @@ def _mixed(parts: list[SheetOption], part_area_mm2: float, pieces_kg: float) -> 
 
 
 def cheapest_index(options: list[SheetOption]) -> int | None:
-    """Index of the cheapest fully-fitting option; on a tie the one with fewer
-    programs, then the better utilisation."""
+    """Index of the cheapest fully-fitting option within the stock (any, when
+    none is); on a tie the one with fewer programs, then the better
+    utilisation."""
     valid = [i for i, o in enumerate(options) if o.ok]
     if not valid:
         return None
-    return min(valid, key=lambda i: (options[i].total_eur, options[i].programs,
+    return min(valid, key=lambda i: (options[i].short, options[i].total_eur, options[i].programs,
                                      -options[i].utilization))
 
 
