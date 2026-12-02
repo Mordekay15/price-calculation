@@ -469,11 +469,9 @@ def _show(groups, settings: _Settings, cache: dict, nest, replan,
 
     out = render_groups(groups, render_one)
     _, grand_total, missing, _, _ = out
-    if pending:
-        pass                    # being nested: each such group says so
-    elif missing and grand_total is None:
-        st.info("Paina **Laske levykäyttö** laskeaksesi levytarpeen ja hinnan.")
-    elif missing:
+    # Nothing nested yet: each group says "Odottaa laskentaa", and the
+    # button is above them.
+    if missing and grand_total is not None and not pending:
         st.warning("Osa ryhmistä on laskematta. Paina **Laske levykäyttö**.")
     return bool(replanned), (groups, areas, out)
 
