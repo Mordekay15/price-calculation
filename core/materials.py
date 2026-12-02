@@ -24,14 +24,14 @@ from core.pricing import parse_thickness_mm
 
 # family: the catalogue word(s) it maps to; grade: what tells it apart.
 _GRADES: list[tuple[re.Pattern, str, str]] = [
-    (re.compile(r"\b(?:1\.4404|1\.4401|aisi\s*316l?|316l?)\b", re.I), "HST", "316"),
-    (re.compile(r"\b(?:1\.4301|1\.4307|aisi\s*304l?|304l?)\b", re.I), "RST", "304"),
+    (re.compile(r"\b(?:1\.4404|1\.4401|aisi\s*316l?|316l)\b", re.I), "HST", "316"),
+    (re.compile(r"\b(?:1\.4301|1\.4307|aisi\s*304l?|304l)\b", re.I), "RST", "304"),
     (re.compile(r"\b1\.4016\b", re.I), "RST", "1.4016"),
     (re.compile(r"\b1\.4509\b", re.I), "RST", "1.4509"),
     (re.compile(r"\b(?:haponkest\w*|acid[- ]?proof)\b", re.I), "HST", ""),
     (re.compile(r"\b(?:rst|ruostumato\w*|stainless(?:\s+steel)?|inox)\b", re.I), "RST", ""),
     (re.compile(r"\bhst\b", re.I), "HST", ""),
-    (re.compile(r"\b(?:en\s*aw[- ]?)?(5754|5083|6082|6060|1050)\b", re.I), "ALUMIINI", r"\1"),
+    (re.compile(r"\ben\s*aw[- ]?(5754|5083|6082|6060|1050)\b", re.I), "ALUMIINI", r"\1"),
     (re.compile(r"\b(?:alumiini\w*|alumin(?:i)?um|alu)\b", re.I), "ALUMIINI", ""),
     (re.compile(r"\b(?:kupari|copper|cu-?etp)\b", re.I), "KUPARI", ""),
     (re.compile(r"\b(?:messinki|brass)\b", re.I), "MESSINKI", ""),
@@ -46,6 +46,18 @@ _GRADES: list[tuple[re.Pattern, str, str]] = [
                 r"kuumasinki\w*|sinkit\w*|sendzimir|ku-?si)\b", re.I), "SINK", ""),
     (re.compile(r"\b(dc0[1-6]|dd1[1-4])\b", re.I), "KY", r"\1"),
 ]
+
+# A bare grade number (304, 316, 1050, 5754…) is also a common dimension
+# ("304 mm", "L=1050"). It names a material only in the drawing's Material
+# field, or on a line that already says what kind of metal it is
+# ("Stainless steel 304", "Alu 5754"); the grade then refines that family.
+_BARE_GRADES: list[tuple[re.Pattern, str, str]] = [
+    (re.compile(r"(?<![\d.])316(?!\d|[.,]\d)"), "HST", "316"),
+    (re.compile(r"(?<![\d.])304(?!\d|[.,]\d)"), "RST", "304"),
+    (re.compile(r"(?<![\d.])(5754|5083|6082|6060|1050)(?!\d|[.,]\d)"), "ALUMIINI", r"\1"),
+]
+# The families a bare grade may refine on a line, and the words that say so.
+_BARE_CONTEXT = {"RST": ("RST", "HST"), "HST": ("RST", "HST"), "ALUMIINI": ("ALUMIINI",)}
 
 _THICKNESS = [
     re.compile(r"\b(?:t|s|thk|thickness|paksuus|vahvuus|pl)\s*[=:]?\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?",
@@ -72,9 +84,12 @@ class Hint:
     field: bool = False               # read from a drawing's Material field
 
 
-def extract_hints(text: str, source: str) -> list[Hint]:
+def extract_hints(text: str, source: str, *, field: bool = False) -> list[Hint]:
     """The material hints in ``text``, line by line: one hint per line that
-    names a grade or a thickness (a thickness alone is kept too)."""
+    names a grade or a thickness (a thickness alone is kept too). ``field``:
+    the text is a drawing's Material field, so a bare grade number such as
+    "304" names the material (elsewhere it does so only next to a material
+    word, see ``_BARE_GRADES``)."""
     hints = []
     for line in (text or "").splitlines():
         line = line.strip()
@@ -90,13 +105,19 @@ def extract_hints(text: str, source: str) -> list[Hint]:
                     coat = _COATING.search(line)
                     grade = coat.group(1).upper() if coat else ""
                 break
+        if not grade and (field or family in _BARE_CONTEXT):
+            for pattern, fam, grade_tpl in _BARE_GRADES:
+                m = pattern.search(line)
+                if m and (field and family is None or family in _BARE_CONTEXT.get(fam, ())):
+                    family, grade = fam, m.expand(grade_tpl)
+                    break
         thickness = _thickness(line)
         # A bare "2 mm" with no material word is too common (dimensions):
         # keep a thickness only with a grade or a thickness keyword.
         if thickness is not None and family is None and not _THICKNESS[0].search(line):
             thickness = None
         if family or thickness is not None:
-            hints.append(Hint(source, line[:120], family, grade, thickness))
+            hints.append(Hint(source, line[:120], family, grade, thickness, field))
     return hints
 
 

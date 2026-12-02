@@ -25,6 +25,20 @@ def test_extract_grades_and_thickness():
     assert extract_hints("DC01", "x")[0].family == "KY"
 
 
+
+def test_a_dimension_is_no_material():
+    """304, 316 and 1050 are also lengths: a bare number names no material."""
+    for text in ("Kokonaispituus 304 mm", "L=1050", "Hole 316", "2 x 304", "R 316,5"):
+        assert extract_hints(text, "PDF") == [], text
+
+
+def test_a_bare_grade_with_its_metal_or_in_the_material_field():
+    assert [(h.family, h.grade) for h in extract_hints("Alu 5754 3mm", "x")] == [("ALUMIINI", "5754")]
+    assert [(h.family, h.grade) for h in extract_hints("RST 316", "x")] == [("HST", "316")]
+    assert [(h.family, h.grade) for h in extract_hints("316L", "x")] == [("HST", "316")]
+    assert [(h.family, h.grade) for h in extract_hints("304", "x", field=True)] == [("RST", "304")]
+    assert [(h.family, h.grade) for h in extract_hints("1050", "x", field=True)] == [("ALUMIINI", "1050")]
+
 def test_pdf_stainless_maps_to_2b():
     p = _one(extract_hints("Stainless steel 304, t = 2.5 mm", "100325.pdf"))
     assert (p.material, p.thickness) == ("RST 2B", "2.5")

@@ -267,6 +267,9 @@ the PDFs and the DXF texts that names one; the thickness from "PL 3", "t = 2",
 steels (S235, S355MC…), cold-rolled (DC01…), hot-dip galvanised (DX51D+Z275,
 HDG, kuumasinkitty; the coating picks the price-list row), stainless and
 acid-proof (1.4301, AISI 316…), aluminium (EN AW-5754…), copper and brass.
+A bare grade number (304, 316, 1050, 5754…) is also a common dimension, so it
+counts only in the Material field or next to its metal ("RST 316", "Alu
+5754"): a "304 mm" dimension names no material.
 Grades are matched to the price list's materials, and thicknesses must be in
 the price list (±0.05 mm).
 
@@ -281,6 +284,10 @@ material you clear stays clear.
 pip install -r requirements.txt
 streamlit run app.py
 ```
+
+`requirements.txt` pins every package to an exact version that was tested
+together, so a server set up today installs the same as one set up next year.
+To update a package: change its version there, run the tests, then deploy.
 
 The DXF tab needs the Sparrow executable (see below).
 
