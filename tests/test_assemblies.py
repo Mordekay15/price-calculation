@@ -1,15 +1,11 @@
 """Assemblies: parts priced at batch × kpl/kokoonpano, bought parts and
 assembly work, one quote line."""
 
-import io
-
-import openpyxl
 import pytest
 
 from core.assemblies import assembly_prices, per_unit, work_eur
 from core.batches import BatchPart, GroupSheets, batch_prices
 from core.model import Assembly, AssemblyWork, BoughtPart
-from core.quote import QuoteLine, quote_pdf, quote_xlsx
 from core.work import LaserSpeed, WorkInputs, WorkRates
 
 RATES = WorkRates()          # welding (on the work) 1.5 m/h at 60 €/h: 40 €/m
@@ -52,17 +48,6 @@ def test_an_assembly_adds_its_parts_bought_parts_and_work():
     assert assembly_prices(pem, {}, [1])[0].bought == pytest.approx(1.2)
     # A part without a price leaves the assembly unpriced.
     assert assembly_prices(a, {"p1": [None]}, [1])[0].unit is None
-
-
-def test_an_assembly_is_one_line_in_the_pdf_and_excel():
-    a = Assembly("x", "Runko", {"p1": 1}, [BoughtPart("Tappi", 6, 0.5)])
-    line = QuoteLine("Runko", prices=tuple(assembly_prices(a, {"p1": [10.0]}, [1])),
-                     parts=("Pohja.dxf × 1", "Tappi × 6"))
-    assert quote_pdf([line], [1], [13.0]).startswith(b"%PDF")
-    wb = openpyxl.load_workbook(io.BytesIO(quote_xlsx([line], [1])))
-    assert wb.sheetnames == ["Tarjous", "Erittely", "Kokoonpanot"]
-    row = [c.value for c in wb["Kokoonpanot"][2]]
-    assert row == ["Runko", 1, 10.0, 3.0, 0.0, 13.0, "Pohja.dxf × 1, Tappi × 6"]
 
 
 def test_the_quote_table_shows_an_assembly_line_with_its_parts():

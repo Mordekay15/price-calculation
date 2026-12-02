@@ -104,10 +104,8 @@ part at every batch size and shows the quote's total at each one.
   rate.
 - Work is `work_cost` at `q`, so the batch costs are shared over `q`. The
   sheet minimum is applied over that batch size's sheets.
-- **Lataa tarjous-PDF** makes the customer quote (reportlab). The material
-  column can be hidden. **Excel-vienti** writes a sheet `Tarjous` (one row
-  per part and batch size) and a sheet `Erittely` (material and each work
-  cost per piece).
+- **Esikatsele tarjous asiakkaan näkymänä** shows the quote as the customer
+  sees it. The app makes no quote files (PDF or Excel).
 - On the DXF tab, **Lataa puhtaat DXF:t tuotantoon** zips one clean DXF per
   part. Each file is R2010 in mm and has only the outline, holes and open cuts,
   on layer `CUT`. Bend lines and other markings can be added on `MARKING`.
@@ -222,9 +220,7 @@ factor). The 580-07 RFQ (1,020 files) takes about 0.9 GB.
 ## Assemblies (Kokoonpanot)
 
 Parts sold together are one **assembly** (`core/assemblies.py`,
-`view/assemblies.py`), shown as one line on the quote, PDF and Excel. The
-Excel export gets a **Kokoonpanot** sheet with each assembly's parts, bought
-parts, work and contents.
+`view/assemblies.py`), shown as one line on the quote.
 
 - **From a STEP assembly.** A dropped STEP file of several parts becomes an
   assembly automatically. Its sheet parts are the cards they are on, with the
@@ -505,7 +501,7 @@ core/                   pure logic, no Streamlit
   sheet_cost.py         price every sheet size (SheetOption), grouping, per-piece cost
   work.py               work: laser table, cutting / bends / threads / welding / setup, sheet minimum
   batches.py            prices per batch size from one nesting
-  quote.py              quote PDF, Excel export, clean DXFs and their ZIP
+  quote.py              quote lines and totals, clean DXFs and their ZIP
   assemblies.py         assemblies: parts × kpl/kokoonpano, subassemblies, bought parts, work
   linking.py            part numbers from file names; files → parts by name or text
   archive.py            dropped ZIPs: files folder by folder, nested ZIPs, Finnish names
@@ -780,7 +776,6 @@ ring-shaped part, so keep frames on their own layer.
 | Sparrow settings or the fixed-sheet search | `core/sparrow.py` |
 | Inputs shared by both tabs | `view/common.py` |
 | Colours and layout drawings | `view/drawing.py` |
-| The quote PDF or Excel layout | `core/quote.py` |
 | Material grades that are recognised | `_GRADES` in `core/materials.py` |
 | How STEP bodies are unfolded, or the default K factor | `core/step.py` |
 | How an assembly is priced | `core/assemblies.py` |

@@ -4,8 +4,6 @@ streamlit==1.68.0
 pdfplumber==0.11.10
 ezdxf==1.4.5
 scipy==1.18.1
-reportlab==5.0.1
-openpyxl==3.1.5
 pypdfium2==5.14.0
 cadquery-ocp==8.0.1.1.0
 plotly==7.2.0
