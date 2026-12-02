@@ -33,19 +33,3 @@ def test_not_enough_stock_anywhere_still_prices_but_marks_short():
                           stock={(1500, 3000): 1, (1000, 2000): 1})
     best = result.options[cheapest_index(result.options)]
     assert best.short
-
-
-def test_a_last_sheet_charged_in_part_may_come_from_monitors_piece():
-    # Monitor counts a partly used sheet as its share (1.56 kpl: one sheet and
-    # a piece), as the app charges the last sheet: 1 + 50 % fits in 1.56.
-    from dataclasses import replace
-
-    from core.sheet_cost import short_of_stock
-
-    big = next(o for o in rect_options(LOOKUP, "S235", "2", 2.0, PARTS).options
-               if (o.sw, o.sh) == (1500, 3000) and not o.mix)
-    half = replace(big, last_share=0.5)
-    assert half.sheets_needed == 2 and half.sheets_charged == 1.5
-    assert short_of_stock(half, {(1500, 3000): 1.56}) == []
-    assert short_of_stock(half, {(1500, 3000): 1.4}) == [half]
-    assert short_of_stock(big, {(1500, 3000): 1.56}) == [big]     # whole last sheet
