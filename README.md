@@ -395,9 +395,9 @@ Two environment variables override it:
 **Nesting in the background.** *Laske levykäyttö* doesn't hold the page:
 the groups are queued and Sparrow nests them one after another in a worker
 thread of the session (`view/sparrow_progress.py`). The page answers every
-click at once meanwhile: another screen, a card, a setting. A progress bar with
-**Keskeytä laskenta** shows at the top of every screen, a group being nested
-says so in its place, and each group's result appears as soon as it is done
+click at once meanwhile: another screen, a card, a setting. **Keskeytä laskenta**
+shows at the top of every screen (no progress bar), a group being nested says
+so in its place, and each group's result appears as soon as it is done
 (the page is drawn again). Pressing the button again while it runs queues only
 the groups not already queued. **Keskeytä laskenta** kills the Sparrow
 processes at once and drops the groups still queued; the finished ones are
