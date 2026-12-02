@@ -228,7 +228,10 @@ def _render_status(screen: str, nest: NestState, priced: bool) -> None:
             if nest.stale:
                 return f":orange[{nest.stale} eri asetuksilla]"
             return ":green[valmis]" if nest.groups else ":gray[odottaa osia]"
-        return ":green[hinta valmis]" if priced else ":gray[odottaa nestausta]"
+        # Ready only when every group is nested: until then the total is
+        # an estimate (its note says so).
+        ready = priced and not nest.new and not nest.running
+        return ":green[hinta valmis]" if ready else ":gray[odottaa nestausta]"
 
     flow = st.container(border=True, key="dxf_flow")
     with flow:
