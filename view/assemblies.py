@@ -43,7 +43,6 @@ from view.undo import undoable
 
 ASSEMBLIES = "dxf_assemblies"
 _SEEN = "dxf_assemblies_seen"      # STEP file ids already made into assemblies
-KEYS = (ASSEMBLIES, _SEEN)
 
 
 def _store() -> dict[str, Assembly]:

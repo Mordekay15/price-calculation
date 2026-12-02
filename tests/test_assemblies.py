@@ -238,10 +238,11 @@ def test_the_drawing_notes_give_each_fastener_line():
 
 
 def test_a_drawing_pdf_gives_each_fastener_with_its_pcs_count():
-    from core.fasteners import pdf_fasteners
+    from core.fasteners import page_fasteners
+    from core.materials import pdf_pages
     from tests.fastener_pdf import drawing_pdf
 
-    assert sorted(pdf_fasteners(drawing_pdf())) == [
+    assert sorted(page_fasteners(pdf_pages(drawing_pdf()))) == [
         ("M5 KALEI NUT", 4), ("M6 KALEI NUT", 6), ("PEM-FH-M4-12", 25),
         ("PEM-FH-M4-8", 2), ("PEM-FH-M6-12", 2)]
 

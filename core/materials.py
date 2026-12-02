@@ -232,16 +232,6 @@ def material_fields(pages: list[PdfPage]) -> list[tuple[int, str]]:
     return [(page, text) for page, text in found if text]
 
 
-def pdf_material_fields(data: bytes, max_pages: int = 3) -> list[tuple[int, str]]:
-    """``material_fields`` of a PDF's first pages."""
-    return material_fields(pdf_pages(data, max_pages))
-
-
-def pdf_text(data: bytes, max_pages: int = 3) -> list[tuple[int, str]]:
-    """``[(page number, text)]`` of a PDF's first pages; [] when unreadable."""
-    return [(p.number, p.text) for p in pdf_pages(data, max_pages)]
-
-
 # ── Proposals ─────────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
