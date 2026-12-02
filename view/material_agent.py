@@ -12,7 +12,6 @@ from core.model import Fact, Part
 from view.ui import st
 
 _SEARCHED = "dxf_material_searched"   # {card id: the facts it was last searched with}
-KEYS = (_SEARCHED,)
 
 
 def hints(facts: list[Fact], name_of) -> list[Hint]:

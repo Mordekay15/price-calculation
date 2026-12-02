@@ -74,8 +74,6 @@ def assembly_step(parts=None) -> bytes:
     """STEP bytes of an assembly "Runko": 2 × Kulma, 1 × Pohja and a
     sub-assembly "Tappiryhmä" (used twice) of 3 × Tappi."""
     from OCP.gp import gp_Trsf, gp_Vec
-    from OCP.STEPCAFControl import STEPCAFControl_Writer
-    from OCP.STEPControl import STEPControl_AsIs
     from OCP.TCollection import TCollection_ExtendedString
     from OCP.TDataStd import TDataStd_Name
     from OCP.TDocStd import TDocStd_Document

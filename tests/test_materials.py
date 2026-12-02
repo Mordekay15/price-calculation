@@ -25,6 +25,20 @@ def test_extract_grades_and_thickness():
     assert extract_hints("DC01", "x")[0].family == "KY"
 
 
+
+def test_a_dimension_is_no_material():
+    """304, 316 and 1050 are also lengths: a bare number names no material."""
+    for text in ("Kokonaispituus 304 mm", "L=1050", "Hole 316", "2 x 304", "R 316,5"):
+        assert extract_hints(text, "PDF") == [], text
+
+
+def test_a_bare_grade_with_its_metal_or_in_the_material_field():
+    assert [(h.family, h.grade) for h in extract_hints("Alu 5754 3mm", "x")] == [("ALUMIINI", "5754")]
+    assert [(h.family, h.grade) for h in extract_hints("RST 316", "x")] == [("HST", "316")]
+    assert [(h.family, h.grade) for h in extract_hints("316L", "x")] == [("HST", "316")]
+    assert [(h.family, h.grade) for h in extract_hints("304", "x", field=True)] == [("RST", "304")]
+    assert [(h.family, h.grade) for h in extract_hints("1050", "x", field=True)] == [("ALUMIINI", "1050")]
+
 def test_pdf_stainless_maps_to_2b():
     p = _one(extract_hints("Stainless steel 304, t = 2.5 mm", "100325.pdf"))
     assert (p.material, p.thickness) == ("RST 2B", "2.5")
@@ -109,3 +123,38 @@ def test_a_material_run_into_its_label_is_read():
     words = [_w("Material:HDG", 10, 100), _w("STEEL", 90, 100), _w("SHEET", 130, 100),
              _w("1,5MM", 170, 100)]
     assert material_field(words) == "HDG STEEL SHEET 1,5MM"
+
+
+def test_a_pdf_is_read_once_without_its_lines_and_reads_the_same():
+    # A drawing's lines and curves are skipped (most of the time on a real
+    # drawing): the text, the words and the Material field are the same.
+    import io
+
+    import pdfplumber
+    from reportlab.pdfgen import canvas
+
+    from core.materials import material_fields, pdf_pages
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(1190, 842))
+    for i in range(300):                                    # the drawing
+        c.line(20 + i * 3, 20, 400, 20 + i * 2)
+    c.bezier(10, 10, 200, 400, 600, 0, 800, 300)
+    c.rect(600, 50, 500, 120)
+    c.setFont("Helvetica", 8)
+    c.drawString(620, 140, "Material:")
+    c.drawString(680, 140, "S355MC")
+    c.drawString(620, 120, "Thickness 3 mm  PEM-FH-M4-12 4 pcs")
+    c.showPage()
+    c.drawString(72, 720, "Page two")
+    c.save()
+    data = buf.getvalue()
+
+    pages = pdf_pages(data)
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        assert len(pdf.pages[0].lines) == 300                 # read whole, the lines are there
+        whole = [(page.extract_text(), page.extract_words()) for page in pdf.pages]
+    assert [(p.text, p.words) for p in pages] == whole
+    assert [p.number for p in pages] == [1, 2]
+    assert material_fields(pages) == [(1, "S355MC")]
+    assert pdf_pages(b"not a pdf") == []

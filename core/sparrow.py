@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -187,6 +188,11 @@ _BUNDLED_DIR = Path(__file__).resolve().parent.parent / "bin"
 _WALL_CLOCK_MARGIN_SEC = 30
 
 
+class Cancelled(Exception):
+    """The nesting was stopped (its ``cancel`` event was set): any Sparrow
+    process it had running was killed."""
+
+
 @dataclass
 class SparrowResult:
     """Outcome of one Sparrow run."""
@@ -252,6 +258,7 @@ def run_sparrow(
     seed: int = 0,
     min_item_separation: float | None = None,
     threads: int | None = THREADS_PER_RUN,
+    cancel: threading.Event | None = None,
 ) -> SparrowResult:
     """Run Sparrow on one strip instance in a temporary folder.
 
@@ -259,15 +266,23 @@ def run_sparrow(
     a fixed seed. Sparrow writes ``output/final_<name>.json`` next to its input.
     ``threads`` is its ``--workers`` (None: Sparrow's default). At most
     ``PARALLEL_RUNS`` runs go at once in the app; a run past that waits.
+    When ``cancel`` is set the run raises ``Cancelled``, its process killed.
     """
+    if cancel is not None and cancel.is_set():
+        raise Cancelled
     with _SLOTS:
         return _run_sparrow(instance, executable=executable, time_limit_sec=time_limit_sec,
                             seed=seed, min_item_separation=min_item_separation,
-                            threads=threads)
+                            threads=threads, cancel=cancel)
+
+
+# How often a running Sparrow is checked for its cancel event, in seconds.
+_CANCEL_POLL_SEC = 0.25
 
 
 def _run_sparrow(instance: dict, *, executable: str, time_limit_sec: int, seed: int,
-                 min_item_separation: float | None, threads: int | None) -> SparrowResult:
+                 min_item_separation: float | None, threads: int | None,
+                 cancel: threading.Event | None = None) -> SparrowResult:
     job = Path(tempfile.mkdtemp(prefix="sparrow_job_"))
     try:
         (job / "input.json").write_text(json.dumps(instance), encoding="utf-8")
@@ -279,14 +294,25 @@ def _run_sparrow(instance: dict, *, executable: str, time_limit_sec: int, seed: 
             args += ["--workers", str(int(threads))]
         wall_clock = int(time_limit_sec) + _WALL_CLOCK_MARGIN_SEC
         try:
-            proc = subprocess.run(args, cwd=job, capture_output=True, text=True,
-                                  timeout=wall_clock, check=False)
-        except subprocess.TimeoutExpired:
-            return SparrowResult(False, f"Sparrow ei valmistunut {wall_clock} sekunnissa ja keskeytettiin.")
+            proc = subprocess.Popen(args, cwd=job, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True)
         except OSError as exc:
             return SparrowResult(False, f"Sparrowin käynnistys epäonnistui: {exc}")
+        deadline = time.monotonic() + wall_clock
+        while True:
+            try:
+                _, stderr = proc.communicate(timeout=_CANCEL_POLL_SEC)
+                break
+            except subprocess.TimeoutExpired:
+                if cancel is not None and cancel.is_set():
+                    _kill(proc)
+                    raise Cancelled from None
+                if time.monotonic() > deadline:
+                    _kill(proc)
+                    return SparrowResult(
+                        False, f"Sparrow ei valmistunut {wall_clock} sekunnissa ja keskeytettiin.")
         if proc.returncode != 0:
-            return SparrowResult(False, _error_message(proc.stderr) or "Sparrow päättyi virheeseen.")
+            return SparrowResult(False, _error_message(stderr) or "Sparrow päättyi virheeseen.")
         outputs = sorted((job / "output").glob("final_*.json"))
         if not outputs:
             return SparrowResult(False, "Sparrow ei kirjoittanut final_*.json -tulostiedostoa.")
@@ -297,6 +323,11 @@ def _run_sparrow(instance: dict, *, executable: str, time_limit_sec: int, seed: 
         return _result(instance, solution)
     finally:
         shutil.rmtree(job, ignore_errors=True)
+
+
+def _kill(proc: subprocess.Popen) -> None:
+    proc.kill()
+    proc.communicate()
 
 
 def _result(instance: dict, solution: dict) -> SparrowResult:
