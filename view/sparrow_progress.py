@@ -6,8 +6,8 @@ it works. Each finished group's result goes straight into the results
 ``NestingJob.add`` queues groups (the calculate buttons, a group's
 "Laske uudelleen"); a group already queued or under way is not queued twice,
 and groups added while one runs wait their turn. ``render_status`` draws the
-job's progress bar and its **Keskeytä laskenta** button on every screen,
-redrawn every second; the button sets ``cancel``, the nesting kills its
+job's **Keskeytä laskenta** button on every screen (no progress bar: each
+group being nested says so in its place), redrawn every second; the button sets ``cancel``, the nesting kills its
 Sparrow processes (``core.sparrow.Cancelled``), and the groups still queued
 are dropped (what was finished is kept)."""
 
@@ -166,7 +166,7 @@ def seen() -> int:
 
 
 def render_status(seen_done: int | None = None) -> None:
-    """The nesting under way, if any: its progress and stop button, redrawn
+    """The nesting under way, if any: its stop button, redrawn
     every second; the page is drawn again when a group finishes after
     ``seen_done`` (``seen()`` before the results were read; None: no results
     were drawn) and when the job ends. A stopped job says so until the next
@@ -194,15 +194,11 @@ def _stop(job: NestingJob) -> None:
 def _status(job: NestingJob, seen_done: int) -> None:
     if job.done != seen_done or not job.running():
         st.rerun(scope="app")       # draw the groups it finished
-    label, queued = job.status()
-    value, text = job.progress.snapshot()
-    c1, c2 = st.columns([4, 1], vertical_alignment="center")
-    more = f" · jonossa {queued} ryhmää" if queued else ""
-    c1.progress(value, text=f"Lasketaan: {label or '…'} — {text}{more}")
+    # No progress bar: each group being nested says so in its place.
     if job.stopped():
-        c2.caption("Keskeytetään…")
+        st.caption("Keskeytetään…")
     else:
-        c2.button("Keskeytä laskenta", key=STOP_KEY, on_click=_stop, args=(job,),
+        st.button("Keskeytä laskenta", key=STOP_KEY, on_click=_stop, args=(job,),
                   help="Pysäyttää levylaskennan. Valmiiksi lasketut sijoittelut "
                        "muistetaan.")
 
