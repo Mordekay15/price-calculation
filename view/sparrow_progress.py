@@ -82,6 +82,13 @@ def background_running() -> bool:
     return job is not None and job.future is not None and not job.future.done()
 
 
+def stop_background() -> None:
+    """Stop the run going on in the background, if any (``Tyhjennä kaikki``)."""
+    job = st.session_state.get(BACKGROUND, {}).get("job")
+    if job is not None:
+        job.cancel.set()
+
+
 def render_background() -> None:
     """The background run, if there is one: its progress and stop button,
     redrawn every second; the page is drawn again when it ends. A run that
