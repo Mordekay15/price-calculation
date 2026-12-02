@@ -176,6 +176,21 @@ Cones, rolled parts and hems are not supported: such a part is marked as not
 sheet, and a DXF of it is needed. Without `cadquery-ocp`, STEP files are only
 attached to the cards by part number.
 
+**Read in a worker process.** Open CASCADE is native code, so a damaged or
+huge model could hang it or crash the process it runs in, which would stop
+the page for everyone on the server. A dropped model is therefore read and
+unfolded in a new Python process (`core/step_worker.py`, run as `python -m
+core.step_worker`), and so is each 3D view. A job past its time limit is
+killed, and a crashed one ends only its own process: the model then shows
+*STEP-mallin lukeminen keskeytettiin…* or *…epäonnistui* and its parts get no
+cards. The 3D bodies stay in the worker; only the BOM, the flats and the
+preview mesh come back.
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `STEP_READ_TIMEOUT_S` | 300 | seconds to read and unfold one model |
+| `STEP_MESH_TIMEOUT_S` | 120 | seconds to make one body's 3D view |
+
 ## A ZIP of item folders
 
 A dropped **ZIP** is unpacked (`core/archive.py`), ZIPs inside it too, and its
@@ -491,6 +506,7 @@ core/                   pure logic, no Streamlit
   items.py              one card per part (Item, PartSource): grouping its files, choosing the shape
   materials.py          material/thickness hints, the Material field, proposals
   step.py               STEP: BOM with quantities, sheet unfolding, a flat's card file, 3D mesh
+  step_worker.py        STEP models read in a separate process with a time limit
   programs.py           repeatable programs: the kit search both packers share
   cutting_stock.py      the fewest-sheets plan: candidate sheets + integer program
   rect_nesting.py       bounding-box packer (manual tab)
@@ -659,7 +675,8 @@ The app is built on `core/model.py`; data flows one way:
    `ReadResult` of FlatShapes and Facts, kept per file in `view/files.py`:
    - DXF: read when dropped.
    - DWG: converted (`DwgConversion`), then read exactly like a DXF.
-   - STEP: through `view/bom.py`, with the K factor; each sheet body becomes
+   - STEP: through `view/bom.py`, with the K factor, in a worker process
+     (`core/step_worker.py`); each sheet body becomes
      a FlatShape, checked and laid along its length like a DXF part. The
      model is kept only as its file's ReadResult.
    - PDF: read the first time something asks (text, Material field,
