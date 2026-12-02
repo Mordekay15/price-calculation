@@ -35,12 +35,7 @@ from view.drawing import draw_sparrow_layout, orientation_svg
 from view.dxf_files import source_cards
 from view.quote import render_batch_prices
 from view.sheet_usage import render_group
-from view.sparrow_progress import (
-    SparrowProgress,
-    background_running,
-    render_background,
-    run_with_progress,
-)
+from view.sparrow_progress import NestingJob, Task, job_for, seen
 from view.ui import headless, is_headless, st
 
 _CACHE = "dxf_sparrow_cache"    # {signature: computed group}
@@ -78,6 +73,8 @@ class NestState:
     new: int = 0
     stale: int = 0
     ready: bool = True      # False: Sparrow is missing, or no nesting angle
+    running: int = 0        # groups being nested now, or queued for it
+    seen: int | None = None  # the nesting's finished groups when they were read
 
 
 def render_nesting(products: list[Product], n_parts: int, lookup: dict, nest_mode: str,
@@ -120,21 +117,22 @@ def _render_nesting(products, n_parts, lookup, nest_mode, sheet, margin_pct):
     groups = group_products(products, nest_mode)
     settings = _Settings(nest_mode, sheet, int(time_limit), margin_pct, lookup)
     cache: dict = st.session_state.setdefault(_CACHE, {})
-    n_new, n_stale = _count_pending(groups, settings, cache)
-    run, update = _render_run_buttons(c_run, c_update, n_new, n_stale, len(groups),
-                                      busy=background_running())
-    if not is_headless():
-        render_background()     # a nesting going on in the background, if any
+    job = job_for(cache)
+    done_seen = seen()          # before the results are read (see render_status)
+    pending = job.pending()
+    n_new, n_stale = _count_pending(groups, settings, cache, pending)
+    running = sum(_sig(key, prods, settings) in pending for key, prods in groups.items())
+    run, update = _render_run_buttons(c_run, c_update, n_new, n_stale, len(groups), running)
     st.divider()  # the run buttons above, the results below
     renest = st.session_state.pop(_RENEST, set())
     replanned, priced = _show(groups, settings, cache, _nester(lookup, settings, exe),
                               lambda s: _nester(lookup, s, exe, remembered_only=True),
-                              run=run, update=update, renest=renest)
+                              run=run, update=update, renest=renest, job=job)
     if run or update or renest or replanned:
-        # The button's count was drawn before these groups were nested:
+        # The button's count was drawn before these groups were queued:
         # redraw it with the new count (e.g. "kaikki laskettu").
         st.rerun()
-    return priced, NestState(len(groups), n_new, n_stale)
+    return priced, NestState(len(groups), n_new, n_stale, running=running, seen=done_seen)
 
 
 _NESTING_LABELS = {
@@ -151,12 +149,17 @@ def _nesting_diff(saved: dict, current: dict) -> str:
     )
 
 
-def _count_pending(groups, settings: _Settings, cache: dict) -> tuple[int, int]:
+def _count_pending(groups, settings: _Settings, cache: dict,
+                   pending: set = frozenset()) -> tuple[int, int]:
     """``(n_new, n_stale)``: groups with no result yet (and a readable
-    thickness), and results made with other Sparrow settings."""
+    thickness), and results made with other Sparrow settings; neither counts
+    a group being nested now or queued for it (``pending``)."""
     n_new = n_stale = 0
     for key, prods in groups.items():
-        entry = cache.get(_sig(key, prods, settings))
+        sig = _sig(key, prods, settings)
+        if sig in pending:
+            continue
+        entry = cache.get(sig)
         if entry is None:
             n_new += parse_thickness_mm(key[1]) is not None
         else:
@@ -165,18 +168,19 @@ def _count_pending(groups, settings: _Settings, cache: dict) -> tuple[int, int]:
 
 
 def _render_run_buttons(c_run, c_update, n_new: int, n_stale: int,
-                        n_groups: int, *, busy: bool = False) -> tuple[bool, bool]:
+                        n_groups: int, running: int = 0) -> tuple[bool, bool]:
     """The two buttons, which never overlap: the first nests only groups with
     no result, the second (shown only when needed) only results made with
     other Sparrow settings. A group's own button re-nests just that group.
-    Both wait while a nesting goes on in the background (``busy``).
+    Groups already being nested are not counted: a click while the nesting
+    runs queues only the others.
     Returns ``(run, update)`` — whether each was clicked."""
-    run = c_run.button(_run_label(n_new, n_stale, n_groups), key="dxf_sparrow_run",
-                       type="primary", disabled=n_new == 0 or busy,
+    run = c_run.button(_run_label(n_new, n_stale, n_groups, running), key="dxf_sparrow_run",
+                       type="primary", disabled=n_new == 0,
                        help="Laskee vain osat, joilla ei vielä ole tulosta. Jo "
                             "laskettuihin ei kosketa.")
     update = n_stale > 0 and c_update.button(
-        f"Päivitä eri asetuksilla lasketut ({n_stale})", key="dxf_sparrow_update", disabled=busy,
+        f"Päivitä eri asetuksilla lasketut ({n_stale})", key="dxf_sparrow_update",
         help="Laskee nykyisillä asetuksilla uudelleen kaikki tulokset, jotka on "
              "laskettu eri asetuksilla. Yksittäisen osan voi päivittää sen omasta "
              "painikkeesta.")
@@ -193,9 +197,11 @@ def _request_renest(sig: str) -> None:
     st.session_state.setdefault(_RENEST, set()).add(sig)
 
 
-def _run_label(n_new: int, n_stale: int, n_groups: int) -> str:
+def _run_label(n_new: int, n_stale: int, n_groups: int, running: int = 0) -> str:
     """The run button's label: how many new groups a click would nest."""
     base = "Laske levykäyttö"
+    if n_new == 0 and running:
+        return f"{base} — lasketaan"
     if n_new == 0:
         return f"{base} — " + ("ei uusia osia" if n_stale else "kaikki laskettu")
     if n_new == n_groups:
@@ -265,8 +271,12 @@ class _NotRemembered(Exception):
 
 
 def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = False):
-    """``nest(key, prods)``: one group nested with Sparrow behind a progress bar,
-    returned as a cache entry (None when its thickness can't be read).
+    """``nest(key, prods, progress=None, cancel=None)``: one group nested
+    with Sparrow, returned as a cache entry (None when its thickness can't
+    be read). It runs in the nesting job's worker thread
+    (``view.sparrow_progress``), so it touches no Streamlit: ``progress``
+    (a ``SparrowProgress``) follows it, and ``cancel`` stops it
+    (``Cancelled``).
 
     Every successful Sparrow run is remembered for the session: the same
     question (parts, strip, cut gap, search time) gets the same answer without
@@ -275,12 +285,11 @@ def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = F
     the calculate button is needed). Only a planned sheet nested again
     (``renest_fn``) may still run Sparrow: which sheets those are depends on
     the prices."""
-    progress = SparrowProgress()
     # Taken here: the nesting runs in a worker thread, which has no session.
     runs: dict = st.session_state.setdefault(_RUNS, {})
-    # Kept for the session, not this page run: a nesting left running in the
-    # background (``view.sparrow_progress``) and the next click's nesting
-    # share them, so a question already running is waited for, not run twice.
+    # Kept for the session, not this page run: the nesting job's worker and
+    # the page's planning from remembered runs share them, so a question
+    # already running is waited for, not run twice.
     lock: threading.Lock = st.session_state.setdefault(_RUNS_LOCK, threading.Lock())
     running: dict[str, threading.Event] = st.session_state.setdefault(_RUNNING, {})
 
@@ -292,9 +301,11 @@ def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = F
     # same short side often ask the same question (all the parts on the same
     # strip): a question already running is waited for, not run twice.
     # ``cancel`` is set by the stop button (see ``view.sparrow_progress``).
-    cancel = threading.Event()
+    def runner(progress, cancel: threading.Event):
+        return lambda instance, *, separation: run_fn(instance, separation=separation,
+                                                      progress=progress, cancel=cancel)
 
-    def run_fn(instance, *, separation):
+    def run_fn(instance, *, separation, progress, cancel):
         key = key_of(instance, separation)
         while True:
             if cancel.is_set():
@@ -308,7 +319,8 @@ def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = F
                     break
             other.wait(0.5)             # then remembered, or failed: run it here
         try:
-            progress.run_started()
+            if progress is not None:
+                progress.run_started()
             result = run_sparrow(instance, executable=exe, time_limit_sec=settings.time_limit,
                                  min_item_separation=separation, cancel=cancel)
             if result.ok:               # a failed run (say a timeout) is tried again
@@ -327,7 +339,9 @@ def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = F
             raise _NotRemembered
         return runs[key]
 
-    def nest(key: tuple, prods: list[Product]) -> dict | None:
+    def nest(key: tuple, prods: list[Product], progress=None,
+             cancel: threading.Event | None = None) -> dict | None:
+        cancel = cancel or threading.Event()
         material, thickness = key[0], key[1]
         thickness_mm = parse_thickness_mm(thickness)
         if thickness_mm is None:
@@ -339,14 +353,16 @@ def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = F
                       stock=monitor_stock(material, thickness) or None)
         if remembered_only:
             try:
-                result = sparrow_options(*args, run_fn=remembered, renest_fn=run_fn,
+                result = sparrow_options(*args, run_fn=remembered,
+                                         renest_fn=runner(progress, cancel),
                                          parallel=PARALLEL_RUNS, **kwargs)
             except _NotRemembered:
                 return None
         else:
-            result = run_with_progress(progress, _group_label(key, prods), sparrow_options,
-                                       *args, cancel=cancel, run_fn=run_fn,
-                                       parallel=PARALLEL_RUNS, **kwargs)
+            result = sparrow_options(*args, run_fn=runner(progress, cancel),
+                                     parallel=PARALLEL_RUNS,
+                                     on_progress=progress.event if progress else None,
+                                     **kwargs)
         return {"result": result, "parts": parts, "areas": areas,
                 "nesting": settings.nesting(),
                 "pricing": _pricing(lookup, key, settings.margin_pct)}
@@ -356,32 +372,57 @@ def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = F
 
 def _show(groups, settings: _Settings, cache: dict, nest, replan,
           *, run: bool = False, update: bool = False,
-          renest: set = frozenset()) -> tuple[bool, tuple]:
+          renest: set = frozenset(), job: NestingJob | None = None) -> tuple[bool, tuple]:
     """Render every group's result. Returns whether a group was planned from
     remembered Sparrow runs (the run button's count is then out of date), and
     what the prices take: ``(groups, areas, render_groups' result)``.
 
-    A group is nested in its own place first — so each result shows as soon
-    as it is ready, not after the whole run — when ``run`` and it has no
-    result, when ``update`` and its result is outdated, or when its signature
-    is in ``renest``. A result is shown at today's prices (``_priced``); when
-    they changed unevenly, or a group has no result yet, ``replan(settings)``
-    plans it from the remembered runs without the button, if it can.
+    A group is queued for nesting in ``job`` (the session's, by default; see
+    ``view.sparrow_progress``) when ``run`` and it has no result, when
+    ``update`` and its result is outdated, or when its signature is in
+    ``renest``. It is nested in the background, so the page doesn't wait:
+    the group says it is being nested, and its result shows when it is
+    ready. A result is shown at today's prices (``_priced``); when they
+    changed unevenly, or a group has no result yet (and none is being
+    nested), ``replan(settings)`` plans it from the remembered runs without
+    the button, if it can.
     """
     areas: dict[str, float] = {}
     current = settings.nesting()
     replanned = []
+    job = job or job_for(cache)
+    queue = []
+    for key, prods in groups.items():
+        sig = _sig(key, prods, settings)
+        entry = cache.get(sig)
+        if parse_thickness_mm(key[1]) is not None and (
+                sig in renest or (run and entry is None)
+                or (update and entry is not None and _is_stale(entry, settings))):
+            queue.append(Task(sig, _group_label(key, prods),
+                              lambda progress, cancel, key=key, prods=prods:
+                              nest(key, prods, progress, cancel)))
+    if queue:
+        if job.stopped():
+            job = job_for(cache, adding=True)
+        job.add(queue)
+    pending = job.pending()
 
     def render_one(key, prods):
         sig = _sig(key, prods, settings)
         entry = cache.get(sig)
-        if (sig in renest or (run and entry is None)
-                or (update and entry is not None and _is_stale(entry, settings))):
-            new = nest(key, prods)
-            if new is not None:
-                cache[sig] = entry = new
+        if sig in pending and entry is None:
+            st.markdown(f"**{_group_label(key, prods)}**")
+            st.caption("Lasketaan… Tulos näkyy tässä, kun se on valmis. Sivua voi "
+                       "käyttää sillä aikaa.")
+            return None
+        if sig in job.errors and entry is None:
+            st.markdown(f"**{_group_label(key, prods)}**")
+            st.error(f"Levylaskenta epäonnistui: {job.errors[sig]}")
+            return None
         now = _pricing(settings.lookup, key, settings.margin_pct)
         result = None if entry is None else _priced(entry, now)
+        if sig in pending:
+            st.caption("Lasketaan uudelleen… Uusi tulos korvaa tämän, kun se on valmis.")
         if entry is None or (result is None and entry["result"] is not None):
             # No result yet, or the prices changed unevenly (another plan may
             # be cheapest now): plan it again from the remembered runs.

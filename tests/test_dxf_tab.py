@@ -371,6 +371,9 @@ def test_price_only_changes_update_without_the_calculate_button():
                 tab._nester(lookup, settings, "sparrow"),
                 lambda s: tab._nester(lookup, s, "sparrow", remembered_only=True),
                 run=step.get("run", False))[0]
+            # Nested in the background: wait for it here, while the fake
+            # solver is in place; the next run draws the result.
+            assert tab.job_for(cache).wait(60)
         finally:
             tab.run_sparrow = real
 
@@ -383,8 +386,11 @@ def test_price_only_changes_update_without_the_calculate_button():
         return at.session_state["runs"][0], (total[0] if total else None), waiting
 
     at = AppTest.from_function(page, default_timeout=60)
-    runs, first, _ = show(at, run=True)
-    assert runs > 0 and first
+    runs, first, waiting = show(at, run=True)
+    assert runs > 0 and not first and not waiting     # nested in the background
+    assert any("Lasketaan" in c.value for c in at.caption)
+    runs, first, _ = show(at)                         # then the result shows
+    assert first
     assert show(at, margin=20.0)[:2] != (runs, first) and show(at, margin=20.0)[0] == runs
     assert not at.session_state["replanned"]                      # just re-priced
     assert show(at, thickness="3")[0] == runs                     # thickness: re-priced

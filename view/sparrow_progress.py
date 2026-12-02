@@ -1,125 +1,210 @@
-"""Progress bar for a long Sparrow run: the work runs in a worker thread that
-feeds a ``SparrowProgress`` tracker; the script thread redraws the bar.
+"""The nesting job: Sparrow nests the groups in a worker thread of the
+session, not in the page run, so the page answers every click at once while
+it works. Each finished group's result goes straight into the results
+(``dxf_nesting``'s cache), and the page is drawn again to show it.
 
-A run can be stopped with its **Keskeytä laskenta** button: its ``cancel``
-event is set, and the nesting kills its Sparrow processes and ends
-(``core.sparrow.Cancelled``). Any other click on the page doesn't wait for
-the run: the page answers at once and the run goes on in the background
-(``BACKGROUND``), shown above the results with the same stop button. Its
-Sparrow runs are remembered, so when it ends the page is drawn again and the
-groups it finished are planned from them without the calculate button."""
+``NestingJob.add`` queues groups (the calculate buttons, a group's
+"Laske uudelleen"); a group already queued or under way is not queued twice,
+and groups added while one runs wait their turn. ``render_status`` draws the
+job's progress bar and its **Keskeytä laskenta** button on every screen,
+redrawn every second; the button sets ``cancel``, the nesting kills its
+Sparrow processes (``core.sparrow.Cancelled``), and the groups still queued
+are dropped (what was finished is kept)."""
 
 from __future__ import annotations
 
-import itertools
+import logging
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from collections import deque
+from dataclasses import dataclass
+from typing import Callable
 
 import streamlit as st
 
 from core.sparrow import Cancelled
 
-BACKGROUND = "dxf_sparrow_background"   # {"job": _Job}: the run going on in the background
+BACKGROUND = "dxf_sparrow_background"   # {"job": NestingJob}: the session's nesting
 STOP_KEY = "dxf_sparrow_stop"
-_STOP_IDS = itertools.count()       # each group's run on a page gets its own button
+
+_log = logging.getLogger(__name__)
 
 
-@dataclass
-class _Job:
-    progress: "SparrowProgress"
+@dataclass(frozen=True)
+class Task:
+    """One group to nest: ``run(progress, cancel)`` returns its cache entry
+    (or None when it can't be nested), stored under ``sig``."""
+
+    sig: str
     label: str
-    cancel: threading.Event = field(default_factory=threading.Event)
-    future: Future | None = None
+    run: Callable[["SparrowProgress", threading.Event], dict | None]
 
 
-def _stop(cancel: threading.Event) -> None:
-    cancel.set()
+class NestingJob:
+    """The groups queued for nesting, nested one after another in a worker
+    thread. Results go into ``cache`` (the session's dict, shared by
+    reference). Only plain objects are used in the thread: it has no
+    Streamlit session."""
+
+    def __init__(self, cache: dict) -> None:
+        self.cache = cache
+        self.progress = SparrowProgress()
+        self.cancel = threading.Event()
+        self.errors: dict[str, str] = {}        # sig: why its nesting failed
+        self.done = 0                           # groups finished so far
+        self._lock = threading.Lock()
+        self._queue: deque[Task] = deque()
+        self._current: Task | None = None
+        self._active = False                    # the worker thread is running
+
+    def add(self, tasks: list[Task]) -> None:
+        """Queue ``tasks`` (those not already queued or under way) and start
+        the worker if it isn't running."""
+        with self._lock:
+            pending = self._pending_sigs()
+            for task in tasks:
+                if task.sig not in pending:
+                    self.errors.pop(task.sig, None)
+                    self._queue.append(task)
+                    pending.add(task.sig)
+            if self._queue and not self._active:
+                self._active = True
+                threading.Thread(target=self._work, name="sparrow-nesting",
+                                 daemon=True).start()
+
+    def _pending_sigs(self) -> set[str]:
+        sigs = {t.sig for t in self._queue}
+        if self._current is not None:
+            sigs.add(self._current.sig)
+        return sigs
+
+    def pending(self) -> set[str]:
+        """The groups queued or under way."""
+        with self._lock:
+            return self._pending_sigs()
+
+    def running(self) -> bool:
+        with self._lock:
+            return self._active
+
+    def stopped(self) -> bool:
+        """Stopped by its button (or "Tyhjennä kaikki")."""
+        return self.cancel.is_set()
+
+    def status(self) -> tuple[str | None, int]:
+        """``(label of the group under way, groups queued after it)``."""
+        with self._lock:
+            return (self._current.label if self._current else None), len(self._queue)
+
+    def stop(self) -> None:
+        self.cancel.set()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        """Wait until the queue is done (tests); False on timeout."""
+        end = None if timeout is None else time.monotonic() + timeout
+        while self.running():
+            if end is not None and time.monotonic() > end:
+                return False
+            time.sleep(0.05)
+        return True
+
+    def _work(self) -> None:
+        while True:
+            with self._lock:
+                if self.cancel.is_set():
+                    self._queue.clear()
+                if not self._queue:
+                    self._current = None
+                    self._active = False
+                    return
+                task = self._current = self._queue.popleft()
+            self.progress.reset()
+            try:
+                entry = task.run(self.progress, self.cancel)
+            except Cancelled:
+                entry = None
+            except Exception as exc:        # shown on the group; the next one goes on
+                _log.exception("Nesting %s failed", task.label)
+                self.errors[task.sig] = f"{type(exc).__name__}: {exc}"
+                entry = None
+            if entry is not None:
+                self.cache[task.sig] = entry
+            with self._lock:
+                self._current = None
+                self.done += 1
 
 
-def run_with_progress(progress: "SparrowProgress", label: str, fn, *args,
-                      cancel: threading.Event | None = None, **kwargs):
-    """Call ``fn(*args, on_progress=progress.event, **kwargs)`` behind a progress bar
-    and a stop button that sets ``cancel`` (``fn`` must then raise
-    ``Cancelled``; the page says the run was stopped).
-
-    Returns ``fn``'s result (re-raising its exception); the bar is removed when
-    it finishes. When the page is interrupted by another click, ``fn`` goes on
-    in the background (``render_background``) and the click is answered at once.
-    """
-    progress.reset()
-    job = _Job(progress, label, cancel or threading.Event())
-    # Kept in the session from the start: when another click stops this page
-    # run, the run goes on in the background (``render_background``). Taken
-    # now, because once the page run is stopped, Streamlit calls (the
-    # session state's too) raise.
+def job_for(cache: dict, *, adding: bool = False) -> NestingJob:
+    """The session's nesting job, writing into ``cache``. A new one is made
+    when there is none, when its results go elsewhere (the quote was
+    emptied), or when groups are ``adding`` to a stopped one (which says it
+    was stopped until then); a stopped job still ending ends on its own."""
     background: dict = st.session_state.setdefault(BACKGROUND, {})
-    background["job"] = job
-    st.button("Keskeytä laskenta", key=f"{STOP_KEY}_{next(_STOP_IDS)}", on_click=_stop,
-              args=(job.cancel,),
-              help="Pysäyttää levylaskennan. Valmiiksi lasketut sijoittelut muistetaan.")
-    bar = st.progress(0.0, text=f"Lasketaan: {label}…")
-    pool = ThreadPoolExecutor(max_workers=1)
-    job.future = pool.submit(fn, *args, on_progress=progress.event, **kwargs)
-    pool.shutdown(wait=False)
-    while not wait([job.future], timeout=0.5).done:
-        value, text = progress.snapshot()
-        bar.progress(value, text=f"{label} — {text}")
-    try:
-        result = job.future.result()
-    except Cancelled:
-        st.rerun()                              # the note says it was stopped
-    if background.get("job") is job:
-        background.pop("job")
-    bar.empty()
-    return result
+    job = background.get("job")
+    if job is None or job.cache is not cache or (adding and job.stopped()):
+        job = background["job"] = NestingJob(cache)
+    return job
 
 
-def background_running() -> bool:
-    """Is a run going on in the background?"""
-    job = st.session_state.get(BACKGROUND, {}).get("job")
-    return job is not None and job.future is not None and not job.future.done()
+def current_job() -> NestingJob | None:
+    return st.session_state.get(BACKGROUND, {}).get("job")
 
 
 def stop_background() -> None:
-    """Stop the run going on in the background, if any (``Tyhjennä kaikki``)."""
-    job = st.session_state.get(BACKGROUND, {}).get("job")
+    """Stop the nesting, if any (``Tyhjennä kaikki``)."""
+    job = current_job()
     if job is not None:
-        job.cancel.set()
+        job.stop()
 
 
-def render_background() -> None:
-    """The background run, if there is one: its progress and stop button,
-    redrawn every second; the page is drawn again when it ends. A run that
-    was stopped says so until the next one starts."""
-    background = st.session_state.get(BACKGROUND, {})
-    job = background.get("job")
-    if job is None or job.future is None:
+def seen() -> int:
+    """How many groups the job had finished when this page run started
+    drawing the results: ``render_status`` draws the page again once more
+    are done. Taken before the results are read."""
+    job = current_job()
+    return -1 if job is None else job.done
+
+
+def render_status(seen_done: int | None = None) -> None:
+    """The nesting under way, if any: its progress and stop button, redrawn
+    every second; the page is drawn again when a group finishes after
+    ``seen_done`` (``seen()`` before the results were read; None: no results
+    were drawn) and when the job ends. A stopped job says so until the next
+    one."""
+    job = current_job()
+    if job is None:
         return
-    if job.future.done():
-        if job.cancel.is_set() or isinstance(job.future.exception(), Cancelled):
-            # Said until the next nesting starts.
-            st.info(f"Levylaskenta keskeytettiin ({job.label}). Valmiiksi lasketut "
-                    "sijoittelut muistetaan: **Laske levykäyttö** jatkaa niistä.")
-        else:
-            background.pop("job", None)
+    if seen_done is None:
+        seen_done = job.done
+    if not job.running():
+        if job.stopped():
+            st.info("Levylaskenta keskeytettiin. Valmiiksi lasketut sijoittelut "
+                    "muistetaan: **Laske levykäyttö** jatkaa niistä.")
+        elif job.done != seen_done:
+            st.rerun()      # it ended while this page was drawn
         return
-    _background_status(job)
+    _status(job, seen_done)
+
+
+def _stop(job: NestingJob) -> None:
+    job.stop()
 
 
 @st.fragment(run_every=1.0)
-def _background_status(job: _Job) -> None:
-    if job.future.done():
-        st.rerun(scope="app")       # draw the results it finished
+def _status(job: NestingJob, seen_done: int) -> None:
+    if job.done != seen_done or not job.running():
+        st.rerun(scope="app")       # draw the groups it finished
+    label, queued = job.status()
     value, text = job.progress.snapshot()
     c1, c2 = st.columns([4, 1], vertical_alignment="center")
-    c1.progress(value, text=f"Taustalla: {job.label} — {text}")
-    if job.cancel.is_set():
+    more = f" · jonossa {queued} ryhmää" if queued else ""
+    c1.progress(value, text=f"Lasketaan: {label or '…'} — {text}{more}")
+    if job.stopped():
         c2.caption("Keskeytetään…")
     else:
-        c2.button("Keskeytä laskenta", key=f"{STOP_KEY}_bg", on_click=_stop,
-                  args=(job.cancel,))
+        c2.button("Keskeytä laskenta", key=STOP_KEY, on_click=_stop, args=(job,),
+                  help="Pysäyttää levylaskennan. Valmiiksi lasketut sijoittelut "
+                       "muistetaan.")
 
 
 class SparrowProgress:
