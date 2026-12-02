@@ -396,8 +396,8 @@ Two environment variables override it:
 the groups are queued and Sparrow nests them one after another in a worker
 thread of the session (`view/sparrow_progress.py`). The page answers every
 click at once meanwhile: another screen, a card, a setting. **Keskeytä laskenta**
-shows beside the calculate button on **2 · Nestaus** only (no progress bar), a
-group being nested says so in its place, and each group's result appears as soon as it is done
+shows beside the calculate button on **2 · Nestaus** only; the group being
+nested has its progress bar in its place there (the others queued say so), and each group's result appears as soon as it is done
 (the page is drawn again). Pressing the button again while it runs queues only
 the groups not already queued. **Keskeytä laskenta** kills the Sparrow
 processes at once and drops the groups still queued; the finished ones are
