@@ -388,7 +388,7 @@ def test_price_only_changes_update_without_the_calculate_button():
     at = AppTest.from_function(page, default_timeout=60)
     runs, first, waiting = show(at, run=True)
     assert runs > 0 and not first and not waiting     # nested in the background
-    assert any("Lasketaan" in c.value for c in at.caption)
+    assert any("Jonossa" in c.value for c in at.caption) or at.get("progress")
     runs, first, _ = show(at)                         # then the result shows
     assert first
     assert show(at, margin=20.0)[:2] != (runs, first) and show(at, margin=20.0)[0] == runs

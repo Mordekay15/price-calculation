@@ -35,7 +35,14 @@ from view.drawing import draw_sparrow_layout, orientation_svg
 from view.dxf_files import source_cards
 from view.quote import render_batch_prices
 from view.sheet_usage import render_group
-from view.sparrow_progress import NestingJob, Task, job_for, render_status, seen
+from view.sparrow_progress import (
+    NestingJob,
+    Task,
+    job_for,
+    render_group_bar,
+    render_status,
+    seen,
+)
 from view.ui import headless, is_headless, st
 
 _CACHE = "dxf_sparrow_cache"    # {signature: computed group}
@@ -414,8 +421,8 @@ def _show(groups, settings: _Settings, cache: dict, nest, replan,
         entry = cache.get(sig)
         if sig in pending and entry is None:
             st.markdown(f"**{_group_label(key, prods)}**")
-            st.caption("Lasketaan… Tulos näkyy tässä, kun se on valmis. Sivua voi "
-                       "käyttää sillä aikaa.")
+            if not is_headless():
+                render_group_bar(job, sig)      # its progress bar, or "Jonossa"
             return None
         if sig in job.errors and entry is None:
             st.markdown(f"**{_group_label(key, prods)}**")
@@ -462,7 +469,9 @@ def _show(groups, settings: _Settings, cache: dict, nest, replan,
 
     out = render_groups(groups, render_one)
     _, grand_total, missing, _, _ = out
-    if missing and grand_total is None:
+    if pending:
+        pass                    # being nested: each such group says so
+    elif missing and grand_total is None:
         st.info("Paina **Laske levykäyttö** laskeaksesi levytarpeen ja hinnan.")
     elif missing:
         st.warning("Osa ryhmistä on laskematta. Paina **Laske levykäyttö**.")

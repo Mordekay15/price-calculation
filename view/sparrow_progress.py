@@ -7,7 +7,7 @@ it works. Each finished group's result goes straight into the results
 "Laske uudelleen"); a group already queued or under way is not queued twice,
 and groups added while one runs wait their turn. ``render_status`` draws the
 job's **Keskeytä laskenta** button beside the calculate button on Nestaus
-(no progress bar: each group being nested says so in its place), and on
+(the progress bar is in the place of the group being nested), and on
 every screen draws the page again as groups finish; the button sets ``cancel``, the nesting kills its
 Sparrow processes (``core.sparrow.Cancelled``), and the groups still queued
 are dropped (what was finished is kept)."""
@@ -91,6 +91,11 @@ class NestingJob:
     def stopped(self) -> bool:
         """Stopped by its button (or "Tyhjennä kaikki")."""
         return self.cancel.is_set()
+
+    def current(self) -> str | None:
+        """The sig of the group being nested now."""
+        with self._lock:
+            return self._current.sig if self._current else None
 
     def status(self) -> tuple[str | None, int]:
         """``(label of the group under way, groups queued after it)``."""
@@ -188,6 +193,23 @@ def render_status(seen_done: int | None = None, *, stop: bool = False) -> None:
     _status(job, seen_done, stop)
 
 
+def render_group_bar(job: NestingJob, sig: str) -> None:
+    """In a group's place on Nestaus: its progress bar while it is nested
+    now, or that it waits its turn."""
+    if job.current() == sig:
+        _group_bar(job, sig)
+    else:
+        st.caption("Jonossa: lasketaan, kun edelliset ryhmät ovat valmiit.")
+
+
+@st.fragment(run_every=1.0)
+def _group_bar(job: NestingJob, sig: str) -> None:
+    if job.current() != sig:
+        return              # done: the page is drawn again with its result
+    value, text = job.progress.snapshot()
+    st.progress(value, text=f"Lasketaan — {text}")
+
+
 def _stop(job: NestingJob) -> None:
     job.stop()
 
@@ -196,7 +218,7 @@ def _stop(job: NestingJob) -> None:
 def _status(job: NestingJob, seen_done: int, stop: bool) -> None:
     if job.done != seen_done or not job.running():
         st.rerun(scope="app")       # draw the groups it finished
-    # No progress bar: each group being nested says so in its place.
+    # The progress bar is in the group's place (``render_group_bar``).
     if not stop:
         return
     if job.stopped():
