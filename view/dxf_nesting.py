@@ -19,6 +19,7 @@ from core.sheet_cost import (
     scales_evenly,
     sheet_eur,
 )
+from core.suppliers import monitor_stock
 from core.sparrow import (
     NESTING_ANGLES,
     Cancelled,
@@ -221,10 +222,12 @@ def _sig(key: tuple, products: list[Product], settings: _Settings) -> str:
 
 
 def _pricing(lookup: dict, key: tuple, margin_pct: float) -> dict:
-    """What a result was priced with: material, thickness, €/tn by size, margin."""
+    """What a result was priced with: material, thickness, €/tn by size,
+    margin, and the sheets in stock by size (Monitor's: they cap the plan)."""
     return {"material": key[0], "thickness_mm": parse_thickness_mm(key[1]),
             "prices": price_by_size(lookup, key[0], key[1]),
-            "margin_pct": margin_pct}
+            "margin_pct": margin_pct,
+            "stock": monitor_stock(key[0], key[1])}
 
 
 def _sheet_eur(pricing: dict) -> dict:
@@ -241,8 +244,9 @@ def _priced(entry: dict, now: dict):
     was = entry.get("pricing")
     if was == now or entry["result"] is None:
         return entry["result"]
-    if was is None or not scales_evenly(_sheet_eur(was), _sheet_eur(now)):
-        return None
+    if (was is None or was.get("stock") != now.get("stock")
+            or not scales_evenly(_sheet_eur(was), _sheet_eur(now))):
+        return None             # other prices or stock: another plan may be best
     return reprice(entry["result"], material=now["material"], thickness_mm=now["thickness_mm"],
                    base_ppt=now["prices"], margin_pct=now["margin_pct"])
 
@@ -331,7 +335,8 @@ def _nester(lookup: dict, settings: _Settings, exe, *, remembered_only: bool = F
         parts, areas = _parts_for_group(prods)
         args = (lookup, material, thickness, thickness_mm, parts)
         kwargs = dict(margin_pct=settings.margin_pct, edges=settings.sheet.gaps(),
-                      rankavali_mm=settings.sheet.rankavali_mm)
+                      rankavali_mm=settings.sheet.rankavali_mm,
+                      stock=monitor_stock(material, thickness) or None)
         if remembered_only:
             try:
                 result = sparrow_options(*args, run_fn=remembered, renest_fn=run_fn,

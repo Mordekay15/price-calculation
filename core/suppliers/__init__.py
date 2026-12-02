@@ -103,6 +103,21 @@ def load(supplier: Supplier) -> dict | None:
     return cached[1]
 
 
+def monitor_stock(material: str, thickness: str) -> dict[tuple[int, int], float]:
+    """Sheets in stock by size ``{(w, h): count}`` for a material and
+    thickness, from the last Monitor CSV; empty when it has none. Keys are
+    ``monitor.stock_key``'s "material | thickness | WxL"."""
+    stored = load(by_key("monitor")) or {}
+    stock = stored.get("stock") or {}
+    out = {}
+    for key, count in stock.items():
+        mat, t, size = key.rsplit(" | ", 2)
+        if mat == material and t == thickness:
+            w, h = size.split("x")
+            out[(int(w), int(h))] = count
+    return out
+
+
 def save(supplier: Supplier, data: dict, filename: str, notes: dict | None = None) -> dict:
     """Write parsed data to disk and return the payload that was written.
     ``notes`` (e.g. Monitor's flagged prices) are kept beside the data."""

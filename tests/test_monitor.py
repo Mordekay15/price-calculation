@@ -50,6 +50,11 @@ def test_odd_prices_are_left_out_and_reported(report):
     assert [line.split()[0] for line in report["flagged"]] == ["200250100200", "800150125250"]
 
 
+def test_stock_is_kept_per_sheet(report):
+    assert report["stock"]["DC01 AmO | 1.5 | 1250x2500"] == 10.0
+    assert report["stock"]["KUPARI CW008A CU-OF | 1 | 1000x2000"] == 4.0
+
+
 def test_plastics_are_skipped(report):
     assert report["skipped"] == ["PC-LEVY KIRKAS  2 x 1250 x 2050: ei metallilevy"]
 

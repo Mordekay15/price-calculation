@@ -116,7 +116,7 @@ def _parse_and_save(
             if supplier.kind == "csv":
                 report = parse_monitor_report(file_bytes)
                 parsed = report["data"]
-                notes = {"flagged": report["flagged"], "skipped": report["skipped"]}
+                notes = {k: report[k] for k in ("flagged", "skipped", "stock")}
             else:
                 parsed = supplier.parser(file_bytes)
         except Exception:

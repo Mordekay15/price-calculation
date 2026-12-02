@@ -19,3 +19,11 @@ def test_save_then_load_and_reload_after_a_new_save(tmp_path):
     second = suppliers.load(supplier)
     assert second["source_file"] == "b.pdf"
     assert second["data"]["thin"][0]["S235 | 1000x2000"] == 950.0
+
+
+def test_monitor_stock_by_size(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)            # the Monitor file's path is relative
+    assert suppliers.monitor_stock("DC01 AmO", "1") == {}
+    suppliers.save(suppliers.by_key("monitor"), {"Monitor": []}, "v.csv",
+                   {"stock": {"DC01 AmO | 1 | 1250x2500": 12.5, "DC01 AmO | 2 | 1250x2500": 3.0}})
+    assert suppliers.monitor_stock("DC01 AmO", "1") == {(1250, 2500): 12.5}

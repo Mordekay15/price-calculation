@@ -83,6 +83,8 @@ class SheetOption:
     partial_index: int | None = None
     min_share: float = 1.0
     last_share: float = 1.0
+    # Needs more sheets of a size than are in stock (see ``compute_options``).
+    short: bool = False
 
     @property
     def ok(self) -> bool:
@@ -252,6 +254,7 @@ def compute_options(
     on_progress=None,
     mix=None,
     workers: int = 1,
+    stock: dict[tuple[int, int], float] | None = None,
 ) -> GroupCost | None:
     """Price every sheet size of one material + thickness; None when there are
     no pieces or no priced size.
@@ -273,6 +276,11 @@ def compute_options(
     waits on a solver process, as Sparrow's does); the options keep the
     sizes' order either way. ``on_progress("size_done", ...)`` follows each,
     and ``on_progress("mix")`` comes before the plan over several sizes.
+
+    ``stock`` (sheets in stock by size, Monitor's) marks an option that needs
+    more sheets of a size than there are as ``short`` (``cheapest_index``
+    then passes it over), and caps each size in the mixed plan
+    (``mix(prices, limits)``), so the sheets a size lacks come from the others.
     """
     candidates = size_prices(lookup, material, thickness)
     if n_pieces <= 0 or not candidates:
@@ -319,13 +327,22 @@ def compute_options(
     if mix is not None:
         if on_progress is not None:
             on_progress("mix")
-        plan = mix([sheet_eur(sw, sh, ppt, thickness_mm, material, margin_pct)
-                    for sw, sh, ppt in candidates])
+        prices = [sheet_eur(sw, sh, ppt, thickness_mm, material, margin_pct)
+                  for sw, sh, ppt in candidates]
+        if stock:
+            plan = mix(prices, [int(stock[(sw, sh)] + 1e-9) if (sw, sh) in stock else None
+                                for sw, sh, _ in candidates])
+        else:
+            plan = mix(prices)
         if plan:
             # Whole sheets only: a plan of several sizes would leave a remnant of each.
             parts = [priced(*candidates[i], packing, area, partial=False)
                      for i, packing, area in plan]
             options.append(_mixed(parts, part_area_mm2, pieces_kg))
+    if stock:
+        for o in options:
+            o.short = any(m.ok and (m.sw, m.sh) in stock and m.sheets_needed > stock[(m.sw, m.sh)]
+                          for m in (o.mix or [o]))
     return GroupCost(options, n_pieces, pieces_kg, part_area_mm2)
 
 
@@ -394,7 +411,8 @@ def reprice(result: GroupCost, *, material: str, thickness_mm: float,
         return _price(replace(o), base_ppt.get((o.sw, o.sh), o.base_ppt), margin_pct,
                       thickness_mm, material, pieces_kg)
 
-    options = [_mixed([priced(m) for m in o.mix], result.part_area_mm2, pieces_kg)
+    options = [replace(_mixed([priced(m) for m in o.mix], result.part_area_mm2, pieces_kg),
+                       short=o.short)
                if o.mix else priced(o) for o in result.options]
     return replace(result, options=options, pieces_kg=pieces_kg)
 
@@ -420,12 +438,13 @@ def _mixed(parts: list[SheetOption], part_area_mm2: float, pieces_kg: float) -> 
 
 
 def cheapest_index(options: list[SheetOption]) -> int | None:
-    """Index of the cheapest fully-fitting option; on a tie the one with fewer
-    programs, then the better utilisation."""
+    """Index of the cheapest fully-fitting option within the stock (any, when
+    none is); on a tie the one with fewer programs, then the better
+    utilisation."""
     valid = [i for i, o in enumerate(options) if o.ok]
     if not valid:
         return None
-    return min(valid, key=lambda i: (options[i].total_eur, options[i].programs,
+    return min(valid, key=lambda i: (options[i].short, options[i].total_eur, options[i].programs,
                                      -options[i].utilization))
 
 

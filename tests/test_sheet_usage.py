@@ -6,7 +6,7 @@ import pandas as pd
 import pyarrow as pa
 
 from core.sheet_cost import Packing, SheetOption
-from view.sheet_usage import _styled_table, _table_rows
+from view.sheet_usage import _short_of_stock, _styled_table, _table_rows
 
 
 TWO_PROGRAMS = Packing(sheets=["a", "b"], sheets_needed=2, eff_w=3000, eff_h=1500,
@@ -46,3 +46,13 @@ def test_only_the_cheapest_row_is_coloured():
     rule = re.search(r"([^}]*)\{\s*background-color: rgba\(34, 197, 94", html).group(1)
     assert "_row1_" in rule and "_row0_" not in rule
     assert "55.00" in html                 # €/kpl, two decimals
+
+
+def test_stock_column_and_shortage():
+    fits = SheetOption(sw=3000, sh=1500, base_ppt=1000, adjusted_ppt=1100,
+                       packing=TWO_PROGRAMS,
+                       sheet_weight_kg=100, sheets_needed=2, total_eur=220, utilization=0.6)
+    assert "Varastossa (kpl)" not in _table_rows([fits], 4, 0)[0]       # no Monitor stock
+    assert _table_rows([fits], 4, 0, {(3000, 1500): 1.5})[0]["Varastossa (kpl)"] == "1.5"
+    assert _short_of_stock(fits, {(3000, 1500): 1.5}) == ["3.0 × 1.5 m: tarvitaan 2, varastossa 1.5"]
+    assert _short_of_stock(fits, {(3000, 1500): 5}) == []
