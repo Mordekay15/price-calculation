@@ -477,8 +477,7 @@ def _render_prices(products: list[Product], priced: tuple | None, margin_pct: fl
     if missing and grand_total is None:
         st.info("Paina **Laske levykäyttö** kohdassa 2 · Nestaus.")
         return None
-    if missing:
-        st.warning("Osa ryhmistä on laskematta (2 · Nestaus).")
+    # Some groups not nested yet: the total's note says it is an estimate.
     ready = [p for p in products if is_ready(p)]
     return render_batch_prices(ready, prices, groups, sheets, totals, lead="Osa", key="dxf",
                                areas_mm2=areas, clean_parts=[_clean_part(p) for p in ready],
