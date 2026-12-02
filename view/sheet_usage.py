@@ -15,6 +15,7 @@ from core.sheet_cost import (
     SheetOption,
     cheapest_index,
     fmt_m,
+    short_of_stock,
     step_share,
     with_last_share,
 )
@@ -131,11 +132,9 @@ def _render_summary(active: SheetOption, n_pieces: int) -> None:
 
 def _short_of_stock(o: SheetOption, stock: dict) -> list[str]:
     """The sizes of ``o`` that need more sheets than Monitor has in stock."""
-    sizes = o.mix or [o]
-    return [f"{fmt_m(m.sw)} × {fmt_m(m.sh)} m: tarvitaan {m.sheets_needed}, "
+    return [f"{fmt_m(m.sw)} × {fmt_m(m.sh)} m: tarvitaan {m.sheets_charged:g}, "
             f"varastossa {stock[(m.sw, m.sh)]:g}"
-            for m in sizes
-            if (m.sw, m.sh) in stock and m.sheets_needed > stock[(m.sw, m.sh)]]
+            for m in short_of_stock(o, stock)]
 
 
 def _render_stock(active: SheetOption, stock: dict) -> None:

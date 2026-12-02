@@ -341,9 +341,18 @@ def compute_options(
             options.append(_mixed(parts, part_area_mm2, pieces_kg))
     if stock:
         for o in options:
-            o.short = any(m.ok and (m.sw, m.sh) in stock and m.sheets_needed > stock[(m.sw, m.sh)]
-                          for m in (o.mix or [o]))
+            o.short = short_of_stock(o, stock) != []
     return GroupCost(options, n_pieces, pieces_kg, part_area_mm2)
+
+
+def short_of_stock(option: SheetOption, stock: dict) -> list[SheetOption]:
+    """The sizes of ``option`` that need more than Monitor has in stock.
+    Monitor counts a partly used sheet as its share (128.56 kpl: 128 sheets
+    and a piece), as the app charges the last sheet: so a last sheet charged
+    in part (``sheets_charged``, e.g. 128.5) may come from that piece."""
+    return [m for m in (option.mix or [option])
+            if m.ok and (m.sw, m.sh) in stock
+            and m.sheets_charged > stock[(m.sw, m.sh)] + 1e-9]
 
 
 def size_prices(lookup: dict, material: str, thickness: str) -> list[tuple[int, int, float]]:
