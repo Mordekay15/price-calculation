@@ -58,6 +58,16 @@ def test_quote_xlsx_opens_with_both_sheets():
     assert [c.value for c in wb["Tarjous"][1]][0] == "Nimike"      # no header fields
 
 
+def test_a_name_that_looks_like_a_formula_stays_text():
+    lines = [QuoteLine("=HYPERLINK(\"x\")", "=1+1", "2",
+                       (BatchPrice(1, 5.0, WorkCost(1, cutting=2.0), 1),))]
+    wb = openpyxl.load_workbook(io.BytesIO(quote_xlsx(lines, [1])))
+    for sheet in wb:
+        for row in sheet.iter_rows():
+            assert all(c.data_type != "f" for c in row)
+    assert wb["Tarjous"]["A2"].value == '=HYPERLINK("x")'
+
+
 def test_a_quote_priced_per_card_says_maara_not_erakoko():
     # Määrät: Määrä: one row per part, at its own quantity, and one total.
     lines = [QuoteLine("osa_1", "S355MC", "2", (BatchPrice(7, 5.0, WorkCost(7, cutting=2.0), 1),))]

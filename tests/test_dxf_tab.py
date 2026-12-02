@@ -298,7 +298,7 @@ def test_a_margin_change_reprices_without_running_sparrow_again():
 
         runs = st.session_state.setdefault("runs", [])
 
-        def counting(instance, *, executable, time_limit_sec, min_item_separation):
+        def counting(instance, *, executable, time_limit_sec, min_item_separation, **_):
             runs.append(time_limit_sec)
             return fake_solver(instance, separation=min_item_separation)
 
@@ -346,7 +346,7 @@ def test_price_only_changes_update_without_the_calculate_button():
 
         runs = st.session_state.setdefault("runs", [0])
 
-        def counting(instance, *, executable, time_limit_sec, min_item_separation):
+        def counting(instance, *, executable, time_limit_sec, min_item_separation, **_):
             runs[0] += 1
             return fake_solver(instance, separation=min_item_separation)
 

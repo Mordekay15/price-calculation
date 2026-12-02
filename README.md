@@ -396,6 +396,14 @@ Two environment variables override it:
 | `SPARROW_PARALLEL` | cores ÷ 2 (3 on the Windows server, set by `deploy/setup-server.ps1`) | Sparrow runs at once, for the whole app |
 | `SPARROW_THREADS` | Sparrow's own (3) | `--workers` of every run |
 
+**Stopping and leaving a run.** While the nesting runs, **Keskeytä laskenta**
+under its progress bar stops it: the Sparrow processes are killed at once and
+the page says so until the next run. Any other click (another screen, a card)
+doesn't wait for the run: the page answers at once and the run goes on in the
+background, shown on **2 · Nestaus** with its own progress bar and stop button
+(the calculate buttons wait meanwhile). When it ends, the page is drawn again
+and the groups it finished appear without the button (`view/sparrow_progress.py`).
+
 The DXF tab remembers every successful run for the session: the same question
 (parts, strip, cut gap, search time) is answered without running Sparrow
 again. Sizes with the same short side often ask the same first question (all

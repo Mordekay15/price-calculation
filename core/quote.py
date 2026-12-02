@@ -175,12 +175,23 @@ def quote_xlsx(lines: list[QuoteLine], sizes: list[int], *, per_card: bool = Fal
                 ws3.append([line.name, p.qty, _round(p.parts), _round(p.bought),
                             _round(p.work), _round(p.unit), ", ".join(line.parts)])
     for sheet in sheets:
+        for row in sheet.iter_rows():
+            for cell in row:
+                _as_text(cell)
         for col in sheet.columns:
             width = max(len(str(c.value or "")) for c in col)
             sheet.column_dimensions[col[0].column_letter].width = min(max(width + 2, 10), 40)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def _as_text(cell) -> None:
+    """Keep a name that starts with "=" (a part, material or file name) as
+    text: openpyxl would save it as a formula, which Excel then runs. The
+    quote has no formulas of its own."""
+    if cell.data_type == "f":
+        cell.data_type = "s"
 
 
 def _round(value: float | None) -> float | str:
