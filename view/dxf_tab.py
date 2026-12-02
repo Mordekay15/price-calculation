@@ -130,9 +130,10 @@ def render(data: dict, screen: str | None):
         st.info(f"Valitse materiaali ja paksuus vähintään yhdelle osalle ({BOM}).")
     with strip:
         _render_status(screen, nest, totals is not None)
-        # The nesting going on, on every screen: Sparrow works in the
-        # background, and the page is drawn again as its groups finish.
-        render_status(nest.seen)
+        if screen != NESTING:
+            # Sparrow works in the background: the page is drawn again as
+            # its groups finish (Nestaus does it beside its stop button).
+            render_status(nest.seen)
     _render_next(screen)
     return totals
 

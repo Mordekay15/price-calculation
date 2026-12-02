@@ -6,8 +6,9 @@ it works. Each finished group's result goes straight into the results
 ``NestingJob.add`` queues groups (the calculate buttons, a group's
 "Laske uudelleen"); a group already queued or under way is not queued twice,
 and groups added while one runs wait their turn. ``render_status`` draws the
-job's **Keskeytä laskenta** button on every screen (no progress bar: each
-group being nested says so in its place), redrawn every second; the button sets ``cancel``, the nesting kills its
+job's **Keskeytä laskenta** button beside the calculate button on Nestaus
+(no progress bar: each group being nested says so in its place), and on
+every screen draws the page again as groups finish; the button sets ``cancel``, the nesting kills its
 Sparrow processes (``core.sparrow.Cancelled``), and the groups still queued
 are dropped (what was finished is kept)."""
 
@@ -165,25 +166,26 @@ def seen() -> int:
     return -1 if job is None else job.done
 
 
-def render_status(seen_done: int | None = None) -> None:
-    """The nesting under way, if any: its stop button, redrawn
-    every second; the page is drawn again when a group finishes after
-    ``seen_done`` (``seen()`` before the results were read; None: no results
-    were drawn) and when the job ends. A stopped job says so until the next
-    one."""
+def render_status(seen_done: int | None = None, *, stop: bool = False) -> None:
+    """Follows the nesting under way, if any, every second: the page is
+    drawn again when a group finishes after ``seen_done`` (``seen()`` before
+    the results were read; None: no results were drawn) and when the job
+    ends. With ``stop`` (beside the calculate button on Nestaus only), it
+    draws the stop button, and a stopped job says so until the next one;
+    elsewhere it draws nothing."""
     job = current_job()
     if job is None:
         return
     if seen_done is None:
         seen_done = job.done
     if not job.running():
-        if job.stopped():
+        if job.stopped() and stop:
             st.info("Levylaskenta keskeytettiin. Valmiiksi lasketut sijoittelut "
                     "muistetaan: **Laske levykäyttö** jatkaa niistä.")
         elif job.done != seen_done:
             st.rerun()      # it ended while this page was drawn
         return
-    _status(job, seen_done)
+    _status(job, seen_done, stop)
 
 
 def _stop(job: NestingJob) -> None:
@@ -191,10 +193,12 @@ def _stop(job: NestingJob) -> None:
 
 
 @st.fragment(run_every=1.0)
-def _status(job: NestingJob, seen_done: int) -> None:
+def _status(job: NestingJob, seen_done: int, stop: bool) -> None:
     if job.done != seen_done or not job.running():
         st.rerun(scope="app")       # draw the groups it finished
     # No progress bar: each group being nested says so in its place.
+    if not stop:
+        return
     if job.stopped():
         st.caption("Keskeytetään…")
     else:
