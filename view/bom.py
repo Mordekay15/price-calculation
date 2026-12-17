@@ -14,6 +14,7 @@ from __future__ import annotations
 import streamlit as st
 
 from core import step
+from core.assemblies import has_several
 from core.items import Source
 from core.linking import base_key
 
@@ -69,11 +70,10 @@ def models() -> dict[str, dict]:
 
 
 def is_assembly(file_id: str) -> bool:
-    """A STEP file with more than one part, or several of one: shown in the
-    BOM, not as a drawing linked to one card."""
+    """A STEP file with more than one item (``core.assemblies.has_several``):
+    shown in the BOM, not as a drawing linked to one card."""
     m = models().get(file_id)
-    parts = m["model"].parts if m is not None else []
-    return len(parts) > 1 or (len(parts) == 1 and parts[0].qty != 1)
+    return has_several(p.qty for p in (m["model"].parts if m is not None else []))
 
 
 def card_id(file_id: str, key: str) -> str:

@@ -153,6 +153,48 @@ def test_an_assembly_drawing_becomes_an_assembly_awaiting_its_missing_items():
     assert at.session_state["left"] == []
 
 
+def test_an_assembly_holds_more_than_one_item():
+    from core.assemblies import has_several
+
+    assert has_several([1, 1]) and has_several([4])
+    assert not has_several([1]) and not has_several([]) and not has_several([0, 1])
+
+
+def test_a_drawing_of_one_item_once_is_no_assembly():
+    from streamlit.testing.v1 import AppTest
+
+    def page():
+        from types import SimpleNamespace
+
+        import streamlit as st
+
+        from core.items import NO_BLANK, Choice
+        from core.model import Assembly
+        from tests.test_assemblies import _facts as facts
+        from view import assemblies
+
+        def drawing(cid, name):
+            return SimpleNamespace(names={cid: name},
+                                   scores={cid: Choice(-1e9, NO_BLANK, valid=False)})
+
+        plate = SimpleNamespace(names={"p": "ITM-064555.dxf"},
+                                scores={"p": Choice(100, "puhdas aihio")})
+        items = {"one": drawing("one", "ASM-070000.dxf"), "four": drawing("four", "ASM-070001.dxf"),
+                 "step": drawing("step", "ASM-070002.dxf"), "p": plate}
+        texts = {"one": "ITM-064555", "four": "ITM-064555\n1 ITM-064555 Levy 4 pcs",
+                 "step": "ITM-064555"}
+        # A STEP assembly of the same number: its drawing joins it.
+        store = st.session_state.setdefault(assemblies.ASSEMBLIES, {})
+        store["asm-070002"] = Assembly("asm-070002", "ASM-070002", members={"p": 2},
+                                       step_file="s1")
+        assemblies.sync_from_drawings(items, lambda cid: facts(texts.get(cid, "")))
+        st.session_state["got"] = {aid: a.drawing for aid, a in store.items()}
+
+    at = AppTest.from_function(page).run()
+    assert not at.exception
+    assert at.session_state["got"] == {"asm-070001": "four", "asm-070002": "step"}
+
+
 def test_one_assembly_per_part_number_with_its_subassemblies():
     from streamlit.testing.v1 import AppTest
 

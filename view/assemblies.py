@@ -1,13 +1,17 @@
 """Assemblies on the DXF tab (``core.assemblies``): parts sold together as
 one quote line.
 
-- **From a STEP assembly.** A dropped STEP file of several parts becomes an
-  assembly: its sheet parts are the cards they are on, with the model's
+An assembly holds more than one item: two different ones, or one more
+than once (``core.assemblies.has_several``). One item × 1 is a part.
+
+- **From a STEP assembly.** A dropped STEP file of more than one item
+  becomes an assembly: its sheet parts are the cards they are on, with the model's
   quantities, and its other bodies (pins, screws, machined parts) are bought
   parts to give a price.
 - **From an assembly drawing.** A card that is only a drawing (no blank to
-  cut, see ``core.items``) whose drawing calls out other part numbers
-  becomes an assembly of the cards with those numbers, 1 kpl each (the
+  cut, see ``core.items``) whose drawing calls out other part numbers,
+  more than one item in all, becomes an assembly of the cards with those
+  numbers, × their BOM kpl, else 1 each (the
   drawing is shown in it, not among the cards); the ones
   neither dropped yet nor added as bought parts are listed as awaited.
 - **Not from a part's fasteners.** The fasteners a part's drawing calls out
@@ -34,6 +38,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 
+from core.assemblies import has_several
 from core.items import NO_BLANK
 from core.linking import base_key
 from core.model import Assembly
@@ -119,8 +124,11 @@ def sync_from_drawings(items: dict, facts: Callable[[str], list]) -> None:
         for f in said:
             if f.kind == "bom_qty":
                 kpl.setdefault(f.value["part_key"], f.value["kpl"])
-        if expects:
-            drawings[cid] = (part_number(item.names[cid]), expects, kpl)
+        pn = part_number(item.names[cid])
+        # One item × 1 is no assembly, unless the drawing is of a STEP one.
+        if expects and (has_several(kpl.get(k, 1) for k in expects)
+                        or (pn in store and store[pn].step_file)):
+            drawings[cid] = (pn, expects, kpl)
     for aid, a in list(store.items()):
         if a.drawing and a.drawing not in drawings:
             a.drawing, a.drawn, a.children, a.awaited, a.fasteners_read = None, {}, {}, [], False

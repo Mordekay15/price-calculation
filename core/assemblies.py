@@ -20,13 +20,20 @@ one's child is a quote line; a subassembly's parts and work are priced at
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from core.model import Assembly, AssemblyWork
 from core.work import weld_eur
 
-__all__ = ["AssemblyPrice", "assembly_prices", "counts", "fit_eur", "per_unit", "tops",
-           "tree_prices", "work_eur"]
+__all__ = ["AssemblyPrice", "assembly_prices", "counts", "fit_eur", "has_several", "per_unit",
+           "tops", "tree_prices", "work_eur"]
+
+
+def has_several(kpl: Iterable[int]) -> bool:
+    """Whether items of these kpl make an assembly: more than one item in
+    all, two different ones or one more than once. One item × 1 is a part."""
+    return sum(max(int(n), 0) for n in kpl) > 1
 
 
 def fit_eur(work: AssemblyWork, q: int) -> float:
