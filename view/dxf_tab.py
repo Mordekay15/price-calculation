@@ -62,6 +62,7 @@ from view.dxf_nesting import (
     render_nesting_angles,
 )
 from view.quote import BATCHES_KEY, current_sizes, per_card
+from view.sparrow_progress import render_status
 from view.ui import headless, is_headless, keep, st
 from view.undo import render_undo, undoable
 from view.work import auto_input, render_work_inputs
@@ -129,6 +130,10 @@ def render(data: dict, screen: str | None):
         st.info(f"Valitse materiaali ja paksuus vähintään yhdelle osalle ({BOM}).")
     with strip:
         _render_status(screen, nest, totals is not None)
+        if screen != NESTING:
+            # Sparrow works in the background: the page is drawn again as
+            # its groups finish (Nestaus does it beside its stop button).
+            render_status(nest.seen)
     _render_next(screen)
     return totals
 
@@ -216,12 +221,17 @@ def _render_status(screen: str, nest: NestState, priced: bool) -> None:
         if step == NESTING:
             if not nest.ready:
                 return ":red[ei voi laskea]"
+            if nest.running:
+                return f":blue[lasketaan {nest.running} ryhmää]"
             if nest.new:
                 return f":orange[{nest.new} ryhmää laskematta]"
             if nest.stale:
                 return f":orange[{nest.stale} eri asetuksilla]"
             return ":green[valmis]" if nest.groups else ":gray[odottaa osia]"
-        return ":green[hinta valmis]" if priced else ":gray[odottaa nestausta]"
+        # Ready only when every group is nested: until then the total is
+        # an estimate (its note says so).
+        ready = priced and not nest.new and not nest.running
+        return ":green[hinta valmis]" if ready else ":gray[odottaa nestausta]"
 
     flow = st.container(border=True, key="dxf_flow")
     with flow:
