@@ -388,7 +388,7 @@ def sync() -> list[tuple[str, FlatShape]]:
                + bom.sources(_hidden(), folder_of))
     linked: dict[str, str] = {}
     groups = group_sources(sources, lambda sid: sid in dwgs and files.result(sid).is_drawing,
-                           _pdf_texts(), linked)
+                           _pdf_texts(), linked, _flat_size)
     store, new = {}, {}
     for members in groups:
         cid = members[0]
@@ -415,6 +415,12 @@ def sync() -> list[tuple[str, FlatShape]]:
     for cid in old.keys() - new.keys():
         bought.reset(f"work_bought_{cid}")
     return list(store.items())
+
+
+def _flat_size(sid: str) -> tuple[float, float] | None:
+    """A source's flat size in mm, None when it has no readable outline."""
+    shape = shape_of(sid)
+    return shape.size_mm if shape is not None and shape.outline and not shape.problems else None
 
 
 def _pdf_texts():

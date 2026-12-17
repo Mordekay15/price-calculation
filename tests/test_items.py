@@ -122,3 +122,24 @@ def test_a_drawing_joins_the_item_its_pdf_names():
     assert group_sources(sources, lambda sid: sid == "dwg") == [["dwg"], ["dxf"], ["other"]]
     assert group_sources(sources, lambda sid: False, lambda k: pdfs.get(k, "")) == [
         ["dwg"], ["dxf"], ["other"]]
+
+
+def test_a_dxf_named_otherwise_joins_the_one_step_body_of_its_size():
+    sources = [Source("s|1", "Levy_1.step", "step", keys={"levy_1"}),
+               Source("s|2", "Levy_2.step", "step", keys={"levy_2"}),
+               Source("s|3", "Kulma.step", "step", keys={"kulma"}),
+               Source("a", "ITM-064555.dxf", "dxf", []),
+               Source("b", "ITM-064556.dxf", "dxf", []),
+               Source("c", "ITM-064557.dxf", "dxf", [])]
+    sizes = {"s|1": (200, 100), "s|2": (300, 50), "s|3": (300, 50),
+             "a": (101, 199), "b": (300, 50), "c": (80, 80)}
+    linked = {}
+    # a matches Levy_1 only; b matches two bodies, so it stays apart; c none.
+    assert group_sources(sources, lambda sid: False, linked=linked, size_of=sizes.get) == [
+        ["s|1", "a"], ["s|2"], ["s|3"], ["b"], ["c"]]
+    assert linked["a"] == "size" and linked["b"] == "part_number"
+    # Two DXFs of one body's size: neither joins.
+    two = [*sources[:1], Source("a", "ITM-064555.dxf", "dxf", []),
+           Source("d", "ITM-064558.dxf", "dxf", [])]
+    assert group_sources(two, lambda sid: False, size_of={**sizes, "d": (200, 100)}.get) == [
+        ["s|1"], ["a"], ["d"]]

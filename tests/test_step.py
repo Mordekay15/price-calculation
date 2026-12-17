@@ -144,6 +144,19 @@ def test_an_assembly_becomes_cards_with_its_quantities():
     assert sorted(at.session_state["cards"][1][3:]) == [40.0, 76.7]
 
 
+def test_the_parts_table_lists_an_assemblys_parts_under_it():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file("step_page.py", default_timeout=60)
+    at.session_state["with_assemblies"] = True
+    at.session_state["dxf_view"] = "Taulukko"
+    at.run()
+    assert not at.exception
+    table = next(d.value for d in at.dataframe if "Kokoonpano" in d.value.columns)
+    assert list(table["Osa"]) == ["Pohja.dxf", "Kulma.step"]
+    assert list(table["Kokoonpano"]) == ["🧩 runko", "🧩 runko"]
+
+
 def test_a_parts_flat_drawing_model_and_pdf_make_one_card():
     # Kate's ITM-072558 folder: the flat DXF, the drawing as DXF (A4 frame and
     # title block naming ITM-072558.A), the model (body "Part1") and the PDF.

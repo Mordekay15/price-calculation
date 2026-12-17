@@ -138,13 +138,14 @@ def sync_from_drawings(items: dict, facts: Callable[[str], list]) -> None:
     for cid, (pn, expects, kpl) in drawings.items():
         a = store.setdefault(pn, Assembly(pn, pn.upper()))
         a.drawing = cid
-        found = {k: other for k in expects for other, ks in keys.items()
-                 if k in ks and k not in numbers}
+        # Every card of a number called out is in it, not only one of them.
+        found = {other: k for k in expects if k not in numbers
+                 for other, ks in keys.items() if k in ks}
         a.children = {k: kpl.get(k, 1) for k in expects if k in numbers and k != pn}
-        a.drawn = {c: kpl.get(k, 1) for k, c in found.items()}
+        a.drawn = {c: kpl.get(k, 1) for c, k in found.items()}
         named = {base_key(b.name) for b in a.bought}
         a.awaited = [k.upper() for k in expects
-                     if k not in found and k not in a.children and k not in named]
+                     if k not in found.values() and k not in a.children and k not in named]
 
 
 def _widget(aid: str) -> str:

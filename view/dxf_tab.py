@@ -262,15 +262,20 @@ def _render_part_cards(parts, materials: list[str], lookup: dict,
     drawing_of = assemblies.drawings()          # assembly id: its drawing's card
     card_of = source_cards()
     index = {fid: idx for idx, (fid, _) in enumerate(parts)}
-    per_assembly = per_unit(assemblies.current(card_of))  # card id: kpl in its assemblies
+    in_tree = assemblies.current(card_of)
+    per_assembly = per_unit(in_tree)            # card id: kpl in its assemblies
     doc_links = card_docs()
     in_boms = bom_quantities()                  # card id: (kpl, BOMs)
     products: dict[int, Product | None] = {}
     fill = _FillOffer()
 
-    # The table lists every card; a card picked in it opens below it,
+    # The table lists every card, the loose ones first, then each
+    # assembly's under its name; a card picked in it opens below it,
     # several get the bulk edit.
-    listed = list(range(len(parts)))
+    rank = {c: n for n, a in reversed(list(enumerate(in_tree)))
+            for c in (*a.parts, *filter(None, [drawing_of.get(a.id)]))}
+    home = {c: in_tree[n].name for c, n in rank.items()}
+    listed = sorted(range(len(parts)), key=lambda i: (rank.get(parts[i][0], -1), i))
     picked = [listed[r] for r in (ss.get(_TABLE) or {}).get("selection", {}).get("rows", [])
               if r < len(listed)] if view == TABLE else []
 
@@ -317,7 +322,7 @@ def _render_part_cards(parts, materials: list[str], lookup: dict,
     if table_slot is not None and not is_headless():
         with table_slot:
             _render_table([parts[i][0] for i in listed], rows, materials, lookup,
-                          [parts[i][0] for i in picked])
+                          [parts[i][0] for i in picked], home)
     return [products[i] for i in sorted(products) if products[i] is not None]
 
 
@@ -331,11 +336,13 @@ def _row(fid: str, idx: int, shape: FlatShape, status: str, **cells) -> None:
 
 
 def _render_table(fids: list[str], rows: dict[str, dict], materials: list[str],
-                  lookup: dict, picked: list[str]) -> None:
+                  lookup: dict, picked: list[str], home: dict[str, str]) -> None:
     """The parts as one table: pick one to open its card below, or several
-    to give them a material and thickness at once."""
+    to give them a material and thickness at once. A part in an assembly
+    (``home``: card id → assembly name) is listed under it, not as loose."""
     columns = ("#", "Osa", "Tila", "Materiaali", "Paksuus", "Määrä", "Koko (mm)")
-    st.dataframe([{c: rows[f].get(c) for c in columns} for f in fids if f in rows],
+    st.dataframe([{"Kokoonpano": f"🧩 {home[f]}" if f in home else "",
+                   **{c: rows[f].get(c) for c in columns}} for f in fids if f in rows],
                  key=_TABLE, on_select="rerun", selection_mode="multi-row",
                  hide_index=True, width="stretch")
     if not picked:

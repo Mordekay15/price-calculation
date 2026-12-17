@@ -195,6 +195,38 @@ def test_a_drawing_of_one_item_once_is_no_assembly():
     assert at.session_state["got"] == {"asm-070001": "four", "asm-070002": "step"}
 
 
+def test_every_card_of_a_number_called_out_is_in_the_assembly():
+    from streamlit.testing.v1 import AppTest
+
+    def page():
+        from types import SimpleNamespace
+
+        import streamlit as st
+
+        from core.items import NO_BLANK, Choice
+        from tests.test_assemblies import _facts as facts
+        from view import assemblies
+
+        def card(cid, *names, valid=True):
+            return SimpleNamespace(names={cid if i == 0 else f"{cid}{i}": n
+                                          for i, n in enumerate(names)},
+                                   scores={cid: Choice(100, "puhdas aihio") if valid
+                                           else Choice(-1e9, NO_BLANK, valid=False)})
+
+        # Two cards go by 064555: b's other file is of that number too.
+        items = {"d": card("d", "ASM-070000.dxf", valid=False),
+                 "a": card("a", "ITM-064555.dxf"), "b": card("b", "ITM-064559.dxf", "ITM-064555.pdf"),
+                 "c": card("c", "ITM-064556.dxf")}
+        text = "ITM-064555\nITM-064556"
+        assemblies.sync_from_drawings(items, lambda cid: facts(text))
+        a = st.session_state[assemblies.ASSEMBLIES]["asm-070000"]
+        st.session_state["got"] = (a.drawn, a.awaited)
+
+    at = AppTest.from_function(page).run()
+    assert not at.exception
+    assert at.session_state["got"] == ({"a": 1, "b": 1, "c": 1}, [])
+
+
 def test_one_assembly_per_part_number_with_its_subassemblies():
     from streamlit.testing.v1 import AppTest
 

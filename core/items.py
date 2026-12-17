@@ -51,15 +51,17 @@ class Source:
 
 
 def group_sources(sources: list[Source], is_drawing=lambda source_id: True,
-                  pdf_text=lambda key: "", linked: dict[str, str] | None = None
-                  ) -> list[list[str]]:
+                  pdf_text=lambda key: "", linked: dict[str, str] | None = None,
+                  size_of=lambda source_id: None) -> list[list[str]]:
     """The items: lists of source ids, each in drop order, the items in the
     order of their first file. A group joins another by its texts only when
     ``is_drawing`` says each of its files is a drawing (not a flat part of
     its own that merely mentions another part number). ``pdf_text(key)`` is
     the text of the PDFs of a part number (``base_key``), "" when none.
     ``linked``, when given, gets how each source joined its item
-    (``part_number``, ``text`` or ``folder``, see ``PartSource``)."""
+    (``part_number``, ``text``, ``folder`` or ``size``, see ``PartSource``).
+    ``size_of(source id)`` is a source's flat size in mm, None when unknown:
+    a DXF named otherwise joins the one STEP sheet body of its size."""
     linked = {} if linked is None else linked
     groups: dict[str, list[Source]] = {}
     for s in sources:
@@ -91,9 +93,37 @@ def group_sources(sources: list[Source], is_drawing=lambda source_id: True,
             linked.update({s.id: "folder" for s in groups[key]})
             groups[others[0]].extend(groups.pop(key))
 
+    _join_by_size(groups, size_of, linked)
+
     order = {s.id: i for i, s in enumerate(sources)}
     items = [sorted((s.id for s in members), key=order.get) for members in groups.values()]
     return sorted(items, key=lambda ids: order[ids[0]])
+
+
+def _join_by_size(groups: dict[str, list[Source]], size_of, linked: dict[str, str]) -> None:
+    """A STEP body named otherwise than its DXF (body "Levy_1", file
+    ITM-064555.dxf) would be two cards of one part, one in the assembly and
+    one loose. A group of DXFs only joins a group of STEP bodies only when
+    their flat sizes match (within 3 %) one to one: two of either the same
+    size stay apart."""
+    def size(members: list[Source]):
+        got = [size_of(s.id) for s in members]
+        return sorted(got[0]) if got and got[0] and min(got[0]) >= _MIN_PART_MM else None
+
+    def same(a, b) -> bool:
+        return all(abs(x - y) <= _SIZE_TOL * y for x, y in zip(a, b))
+
+    steps = {k: size(ms) for k, ms in groups.items() if all(s.kind == "step" for s in ms)}
+    flats = {k: size(ms) for k, ms in groups.items() if all(s.kind != "step" for s in ms)}
+    steps = {k: v for k, v in steps.items() if v}
+    flats = {k: v for k, v in flats.items() if v}
+    for key, wh in flats.items():
+        hits = [k for k, s in steps.items() if same(wh, s)]
+        if len(hits) != 1 or [k for k, f in flats.items() if same(f, steps[hits[0]])] != [key]:
+            continue
+        linked.update({s.id: "size" for s in groups[key]})
+        groups[hits[0]].extend(groups.pop(key))
+        steps.pop(hits[0])
 
 
 def _drawings(groups: dict[str, list[Source]], is_drawing):
@@ -105,7 +135,8 @@ def _drawings(groups: dict[str, list[Source]], is_drawing):
             yield key, members
 
 
-LINKED_BY = {"part_number": "osanumero", "text": "tekstin osanumero", "folder": "kansio"}
+LINKED_BY = {"part_number": "osanumero", "text": "tekstin osanumero", "folder": "kansio",
+             "size": "STEP-mallin aihion koko"}
 
 
 def score_dxf(shape, texts: list[str], blank_mm: tuple[float, float] | None) -> Choice:
