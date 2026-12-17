@@ -1,6 +1,6 @@
 """Linking PDFs and STEP files to parts by part number."""
 
-from core.linking import callouts, link_files, part_key
+from core.linking import base_key, callouts, link_files, part_key
 
 
 def test_revisions_are_ignored():
@@ -129,3 +129,22 @@ def test_a_name_with_a_description_links_by_its_leading_number():
                       {"d": "30300044.pdf"}) == {"c": ["d"]}
     assert link_files({"c": "30300044 Pöydän kiinnityslevy.DXF"},
                       {"d": "30300045 Pöydän kiinnityslevy.pdf"}) == {}
+
+
+def test_a_flat_exported_with_a_prefix_is_the_same_part():
+    # Inventor's flat of the drawing "FO FRONT PANEL … 3009569_V103.DWG".
+    flat = "Flat-Pattern3 - FO FRONT PANEL 16x_1_2 SPLITTER SC 1U 3009569_V103.DXF"
+    drawing = "FO FRONT PANEL 16x_1_2 SPLITTER SC 1U 3009569_V103.DWG"
+    assert base_key(flat) == base_key(drawing)
+    assert base_key("Levitys_100325.dxf") == base_key("Flat Pattern - 100325.dxf") == "100325"
+    # A name that only starts like it, or is only the label, keeps it.
+    assert base_key("flatbar 40x5.dxf") == "flatbar 40x5"
+    assert base_key("Flat-Pattern3.dxf") == "flat-pattern3"
+
+
+def test_a_version_after_the_part_number_is_not_part_of_it():
+    # ORBIS: "<number>_<version>(<name>)"; a zero-padded _02 is its own part.
+    assert base_key("2030523_02_0.1.3(OP140 Top).dxf") == "2030523_02"
+    assert base_key("2030523_0.1.6Optical Panel OP140 Box 1mm 1U.pdf") == "2030523"
+    assert base_key("20245130131_0.1.5(OP140 Rack Mounting Angle).dxf") == "20245130131"
+    assert base_key("3aua0000098622_2.dxf") == "3aua0000098622"

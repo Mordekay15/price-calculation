@@ -115,6 +115,8 @@ def test_the_pdf_reader_gives_the_verdict_and_the_list_rows():
     assert {(f.value["part_key"], f.value["kpl"]) for f in r.of("bom_qty")} == {
         ("100325", 2), ("100326", 1)}
     assert {f.value for f in r.of("called_out")} >= {"100325", "100326"}
+    # Its bought row is a fastener with the row's qty, not "SCREW" × 1.
+    assert [f.value for f in r.of("fastener")] == [{"name": "ISO 4762 M5X12 SCREW", "kpl": 4}]
 
 
 def test_an_assembly_pdf_on_no_card_makes_an_assembly():
@@ -211,3 +213,24 @@ def test_one_assembly_per_number_whichever_file_finds_it():
     assert not at.exception
     assert at.session_state["joined"] == (["100200"], "d")
     assert at.session_state["left"] == []
+
+
+def test_a_parts_list_with_names_in_the_part_number_column():
+    # ORBIS's OP140 box: no description column, the version and name follow
+    # the number, bought rows are named, the header's columns are centred.
+    xs = (885, 910, 1154)
+    texts = [*_row(28, "ITEM NO.", "", "QTY.", xs=(870, 999, 1147)),
+             *_row(28, "", "PART NUMBER", "", xs=(870, 999, 1147)),
+             *_row(42, "1", "Threaded rod M5 x 30", "1", xs=xs),
+             *_row(57, "2", "Hexagon Nut ISO 4034 - M5 - N", "2", xs=xs),
+             *_row(72, "3", "2030523_02_0.1.3(OP140 Top)", "1", xs=xs),
+             *_row(88, "4", "rack mount set w metal washer", "1", xs=xs),
+             *_row(106, "5", "2030523_01_0.1.4(OP140 Case 1mm)", "1", xs=xs),
+             *_row(118, "6", "20245130131_0.1.5(OP140 Rack Mounting Angle)", "2", xs=xs),
+             *_row(134, "7", "ISO 7045 - M4 x 8 - Z --- 8N", "8", xs=xs),
+             (1036, 814, "2030523.dwg")]
+    found = analyse(read_pages(_sheet(texts)), "2030523")
+    assert found.verdict == ASSEMBLY
+    assert [(r.item, r.qty, r.number, r.bought) for r in found.rows] == [
+        (1, 1, "", True), (2, 2, "", True), (3, 1, "2030523_02", False), (4, 1, "", True),
+        (5, 1, "2030523_01", False), (6, 2, "20245130131", False), (7, 8, "", True)]

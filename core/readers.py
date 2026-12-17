@@ -258,11 +258,26 @@ def read_pdf_file(data: bytes, file_id: str, name: str) -> ReadResult:
     facts += [Fact("fastener", {"name": n, "kpl": k}, file_id, f"{n} {k} PCS")
               for n, k in page_fasteners(read)]
     if read:
-        facts += _assembly_facts(analyse(read, own), file_id, facts)
+        found = analyse(read, own)
+        facts = _list_fasteners(found, file_id, facts)
+        facts += _assembly_facts(found, file_id, facts)
     result = ReadResult(file_id, facts=facts, record=(pages, fields))
     if not pages:
         result.problems.append("PDF-tiedostoa ei voi avata.")
     return result
+
+
+def _list_fasteners(found, file_id: str, facts: list[Fact]) -> list[Fact]:
+    """A parts list's bought rows (ISO 7045 M4 x 8 × 8) as fasteners with
+    their qty, in place of the callouts read from the same rows' words."""
+    rows = [r for r in found.rows if r.bought]
+    if not rows:
+        return facts
+    labels = [" ".join(dict.fromkeys(f"{r.code} {r.name}".upper().split())) for r in rows]
+    words = {w for label in labels for w in label.split()}
+    kept = [f for f in facts if f.kind != "fastener" or not set(f.value["name"].split()) <= words]
+    return kept + [Fact("fastener", {"name": label, "kpl": r.qty}, file_id, f"{label} {r.qty} PCS")
+                   for r, label in zip(rows, labels)]
 
 
 def _assembly_facts(found, file_id: str, facts: list[Fact]) -> list[Fact]:

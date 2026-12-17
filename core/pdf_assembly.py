@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from core.linking import base_key, callouts
+from core.linking import _VERSION, base_key, callouts
 from core.materials import PdfPage
 
 ASSEMBLY, MAYBE, PART = "assembly", "maybe", "part"
@@ -167,7 +167,8 @@ def _is_header(cols) -> bool:
 _STANDARD = re.compile(r"^(?:ISO|DIN|EN|SFS|ASME|ANSI|JIS)[\s-]?\d", re.IGNORECASE)
 _VENDOR = re.compile(r"^(?:PEM[\s-]?)?(?:S|SS|CLS|CLSS|FH|FHS|FHA|SO|SOS|BSO|BSOS|PF|KF|TSO|SP)"
                      r"-M?\d", re.IGNORECASE)
-_BOUGHT_NAME = re.compile(r"\b(?:screw|bolt|nut|washer|rivet|pin|hinge|gasket|pem|"
+_BOUGHT_NAME = re.compile(r"\b(?:screw|bolt|nut|washer|rivet|pin|hinge|gasket|pem|threaded\s+rod|"
+                          r"kierretan\w*|"
                           r"ruuvi\w*|pultti\w*|mutter\w*|aluslevy\w*|aluslaat\w*|niit\w*|"
                           r"sarana\w*|tiivist\w*|schraube\w*|mutter|scheibe\w*|niete\w*|"
                           r"skruv\w*|bricka\w*)\b", re.IGNORECASE)
@@ -181,8 +182,11 @@ def _row(line: list[dict], cols, x_lo: float, x_hi: float) -> BomRow | None:
         cx = (w["x0"] + w["x1"]) / 2
         if not x_lo <= cx <= x_hi:
             continue
-        # The column whose header the word overlaps, else the nearest.
-        i = min(range(len(cols)), key=lambda k: (
+        # The column whose header the word overlaps, else the nearest; an
+        # item number or quantity is one number, so other words go elsewhere.
+        fits = [k for k in range(len(cols)) if cols[k][0] not in (ITEM, QTY)
+                or (_INT.match(w["text"]) and k not in cells)] or range(len(cols))
+        i = min(fits, key=lambda k: (
             not (cols[k][1] - 2 <= cx <= cols[k][2] + 2),
             abs((cols[k][1] + cols[k][2]) / 2 - cx)))
         cells.setdefault(i, []).append(w["text"])
@@ -194,8 +198,11 @@ def _row(line: list[dict], cols, x_lo: float, x_hi: float) -> BomRow | None:
     qty = int(float(qty_text.replace(",", "."))) if _INT.match(qty_text) else 1
     item = int(float(item_text.replace(",", "."))) if _INT.match(item_text) else None
     raw = by_role.get(NUMBER, "")
-    found = _NUMBER.findall(raw) or _NUMBER.findall(" ".join(" ".join(ws) for ws in
-                                                             cells.values()))
+    # "2030523_02_0.1.3(OP140 Top)": the number before the version.
+    head = _VERSION.sub("", raw).strip() if _VERSION.search(raw) else ""
+    found = ([head] if re.fullmatch(r"[\w\-]*\d{5}[\w\-]*", head) else
+             _NUMBER.findall(raw) or _NUMBER.findall(" ".join(" ".join(ws)
+                                                              for ws in cells.values())))
     number = base_key(found[0]) if found else ""
     name = by_role.get(NAME, "")
     bought = bool(_STANDARD.match(raw.strip()) or _VENDOR.match(raw.strip())

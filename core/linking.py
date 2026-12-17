@@ -21,11 +21,24 @@ _EXPORT_SUFFIX = re.compile(
     re.IGNORECASE)
 
 
+# The same put in front: Inventor's "Flat-Pattern3 - FO FRONT PANEL … .DXF"
+# is the flat of "FO FRONT PANEL … .DWG".
+_EXPORT_PREFIX = re.compile(
+    r"^(?:flat[\s_\-.]*pattern|levitys|aukikeritty)[\s_.]*\d*\s*[\-_]\s*", re.IGNORECASE)
+
+
+# A version after the part number, and the description after it: ORBIS's
+# "2030523_02_0.1.3(OP140 Top)" is part 2030523_02, version 0.1.3.
+_VERSION = re.compile(r"[\s_\-]+\d+\.\d+\.\d+.*$")
+
+
 def part_key(file_name: str) -> str:
     """The part number a file name stands for: the stem, lower case, without
-    what the export added (``_EXPORT_SUFFIX``) or a revision suffix. A stem
-    that is only a revision-like letter keeps it."""
+    what the export added (``_EXPORT_PREFIX``, ``_EXPORT_SUFFIX``) or a
+    revision suffix. A stem that is only a revision-like letter keeps it."""
     stem = _stem(file_name)
+    stem = _EXPORT_PREFIX.sub("", stem) or stem
+    stem = _VERSION.sub("", stem) or stem
     stripped = _REVISION.sub("", _EXPORT_SUFFIX.sub("", stem))
     return stripped or stem
 
@@ -71,9 +84,10 @@ def _leading_number(file_name: str) -> str | None:
 def base_key(file_name: str) -> str:
     """The part number without a numbered piece or sheet at its end:
     ``3aua0000098622_1.dxf`` and ``_2.dxf`` are both ``3aua0000098622``, so
-    ``3AUA0000098622.pdf`` links to both."""
+    ``3AUA0000098622.pdf`` links to both. A zero-padded one is part of the
+    number: ``2030523_02`` is its own part."""
     key = part_key(file_name)
-    return re.sub(r"[\s_\-.]+\d{1,2}$", "", key) or key
+    return re.sub(r"[\s_\-.]+(?!0\d)\d{1,2}$", "", key) or key
 
 
 def _patterns(part_names) -> dict[str, re.Pattern]:
