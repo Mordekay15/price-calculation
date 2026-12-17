@@ -85,6 +85,10 @@ def test_each_screen_keeps_the_others_inputs_and_prices_on_hinnoittelu(tmp_path,
     at.number_input(key="dxf_sparrow_t").set_value(1).run()
     at.button(key="dxf_sparrow_run").click().run()
     assert not at.exception
+    # Nested in the background: the page doesn't wait for it.
+    from view.sparrow_progress import BACKGROUND
+    assert at.session_state[BACKGROUND]["job"].wait(120)
+    at.run()
     assert not any(n.key == "work_bends_f0" for n in at.number_input)   # not drawn here
     assert not any("kpl, €/kpl" in "".join(d.value.columns) for d in at.dataframe)
     at.session_state["dxf_menu"] = PRICING

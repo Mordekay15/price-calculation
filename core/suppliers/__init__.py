@@ -104,7 +104,7 @@ def load(supplier: Supplier) -> dict | None:
 
 
 def monitor_stock(material: str, thickness: str) -> dict[tuple[int, int], float]:
-    """Sheets in stock by size ``{(w, h): count}`` for a material and
+    """Whole sheets in stock by size ``{(w, h): count}`` for a material and
     thickness, from the last Monitor CSV; empty when it has none. Keys are
     ``monitor.stock_key``'s "material | thickness | WxL"."""
     stored = load(by_key("monitor")) or {}
@@ -114,7 +114,10 @@ def monitor_stock(material: str, thickness: str) -> dict[tuple[int, int], float]
         mat, t, size = key.rsplit(" | ", 2)
         if mat == material and t == thickness:
             w, h = size.split("x")
-            out[(int(w), int(h))] = count
+            # Whole sheets only: Monitor counts a partly used sheet as its
+            # share (128.56 kpl = 128 sheets and part of one), which a new
+            # job can't count on.
+            out[(int(w), int(h))] = int(count + 1e-9)
     return out
 
 

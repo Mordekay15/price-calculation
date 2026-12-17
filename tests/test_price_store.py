@@ -26,4 +26,5 @@ def test_monitor_stock_by_size(tmp_path, monkeypatch):
     assert suppliers.monitor_stock("DC01 AmO", "1") == {}
     suppliers.save(suppliers.by_key("monitor"), {"Monitor": []}, "v.csv",
                    {"stock": {"DC01 AmO | 1 | 1250x2500": 12.5, "DC01 AmO | 2 | 1250x2500": 3.0}})
-    assert suppliers.monitor_stock("DC01 AmO", "1") == {(1250, 2500): 12.5}
+    # Whole sheets only: Monitor's 12.5 kpl is 12 sheets and part of one.
+    assert suppliers.monitor_stock("DC01 AmO", "1") == {(1250, 2500): 12}
