@@ -582,6 +582,7 @@ def _sheet_views(frame: Contour, contours: list[Contour],
     frame_box = bbox(frame.points)
     lines = [Contour(p.points, p.closed) for p in reference]
     joined, tol = _joined(frame, rest, _ON_FRAME_MM, False), _ON_FRAME_MM
+    joined -= _lone_edge_lines(frame, [c for c in rest if id(c) in joined], tol)
     paper = _paper_ratio(w, h)
     if not joined and paper:
         # A sheet's title block may be on a layer of its own (solid lines,
@@ -625,6 +626,29 @@ def _sheet_views(frame: Contour, contours: list[Contour],
     ref = [ln.points for ln in lines if id(ln) not in joined]
     views = _views([c for c in rest if id(c) not in joined], boxes, ref, frame_box)
     return views or None                 # nothing drawn on it: a plate, not a sheet
+
+
+def _lone_edge_lines(frame: Contour, joined: list[Contour], tol: float) -> set[int]:
+    """The ids of the open lines in ``joined`` that run from the frame's edge
+    to its edge and meet no other joined line: a plate's bend line drawn
+    solid, or the edge of a pressed form (68877644's ribs), not a title
+    block, whose lines meet each other."""
+    def meet(a: Contour, b: Contour) -> bool:
+        return (any(_near_ring(p, b.points, tol) for p in _ends(a))
+                or any(_near_ring(p, a.points, tol) for p in _ends(b)))
+
+    x0, y0, x1, y1 = bbox(frame.points)
+
+    def sides(p: Point) -> set[str]:
+        return {s for s, d in (("x", abs(p[0] - x0)), ("x", abs(p[0] - x1)),
+                               ("y", abs(p[1] - y0)), ("y", abs(p[1] - y1))) if d <= tol}
+
+    # Both ends on the same side or on opposite ones: an L from one side to
+    # the next closes off a corner of the sheet, its title block.
+    return {id(c) for c in joined
+            if not c.closed and all(_near_ring(p, frame.points, tol) for p in _ends(c))
+            and sides(c.points[0]) & sides(c.points[-1])
+            and not any(o is not c and meet(c, o) for o in joined)}
 
 
 def _ends(c: Contour) -> list[Point]:
@@ -895,14 +919,15 @@ def _distinct(pieces: list[_Piece]) -> list[_Piece]:
 def _is_drawing_line(line: list[Point], outline: list[Point], holes: list[list[Point]]) -> bool:
     """An open line inside the part that can't be a cut: one into or across
     a hole (a centre mark), one from hole to hole (both ends at a hole), or a
-    straight line from edge to edge (it would cut the part in two: a bend
-    line drawn solid)."""
+    line from edge to edge: it would cut the part in two, so it is a bend
+    line drawn solid, or, bent or curved, the edge of a pressed form (the
+    ribs of 68877644's cable clamp, drawn from its long edge and back)."""
     if any(point_in_polygon(p, h) for p in line for h in holes):
         return True
     ends = (line[0], line[-1])
     if all(any(_near_ring(end, h, _AT_HOLE_MM) for h in holes) for end in ends):
         return True
-    return is_slit(line) and all(_on_ring(end, outline) for end in ends)
+    return all(_on_ring(end, outline) for end in ends)
 
 
 _AT_HOLE_MM = 5.0   # a line ending this close to a hole ends at the hole
