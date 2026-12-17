@@ -143,3 +143,17 @@ def test_a_dxf_named_otherwise_joins_the_one_step_body_of_its_size():
            Source("d", "ITM-064558.dxf", "dxf", [])]
     assert group_sources(two, lambda sid: False, size_of={**sizes, "d": (200, 100)}.get) == [
         ["s|1"], ["a"], ["d"]]
+
+
+def test_a_file_named_with_words_around_another_part_number_joins_it():
+    sources = [Source("dwg", "FO FRONT PANEL 16x_1_2 SPLITTER SC 1U 3009569_V103.DWG", "dxf", []),
+               Source("dxf", "Flat-Pattern3 - FO FRONT PANEL 16x_1_2 SPLITTER SC 1U "
+                             "3009569_V103.DXF", "dxf", []),
+               Source("box", "2030523.dxf", "dxf", []),
+               Source("top", "2030523_02.dxf", "dxf", []),
+               Source("a", "13025.dxf", "dxf", []), Source("b", "13025 cover.dxf", "dxf", []),
+               Source("c", "13025 cover left.dxf", "dxf", [])]
+    linked = {}
+    assert group_sources(sources, lambda sid: False, linked=linked) == [
+        ["dwg", "dxf"], ["box"], ["top"], ["a", "b", "c"]]
+    assert linked["dxf"] == linked["b"] == linked["c"] == "name"

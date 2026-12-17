@@ -21,12 +21,6 @@ _EXPORT_SUFFIX = re.compile(
     re.IGNORECASE)
 
 
-# The same put in front: Inventor's "Flat-Pattern3 - FO FRONT PANEL … .DXF"
-# is the flat of "FO FRONT PANEL … .DWG".
-_EXPORT_PREFIX = re.compile(
-    r"^(?:flat[\s_\-.]*pattern|levitys|aukikeritty)[\s_.]*\d*\s*[\-_]\s*", re.IGNORECASE)
-
-
 # A version after the part number, and the description after it: ORBIS's
 # "2030523_02_0.1.3(OP140 Top)" is part 2030523_02, version 0.1.3.
 _VERSION = re.compile(r"[\s_\-]+\d+\.\d+\.\d+.*$")
@@ -34,13 +28,33 @@ _VERSION = re.compile(r"[\s_\-]+\d+\.\d+\.\d+.*$")
 
 def part_key(file_name: str) -> str:
     """The part number a file name stands for: the stem, lower case, without
-    what the export added (``_EXPORT_PREFIX``, ``_EXPORT_SUFFIX``) or a
+    what the export added (``_EXPORT_SUFFIX``), a version (``_VERSION``) or a
     revision suffix. A stem that is only a revision-like letter keeps it."""
     stem = _stem(file_name)
-    stem = _EXPORT_PREFIX.sub("", stem) or stem
     stem = _VERSION.sub("", stem) or stem
     stripped = _REVISION.sub("", _EXPORT_SUFFIX.sub("", stem))
     return stripped or stem
+
+
+def contains_key(name_key: str, key: str) -> bool:
+    """Whether a file's part number (``base_key``) is another's with words
+    added around it: "flat-pattern3 - fo front panel … 3009569_v103" has
+    "fo front panel … 3009569_v103", "13025 cover" has "13025". ``key`` must
+    hold a part number (five digits in a row), and what is added must hold a
+    word, not only figures: "2030523_02" is its own part, not "2030523"."""
+    if not re.search(r"\d{5}", key):
+        return False
+    outer, inner = _words(name_key), _words(key)
+    n = len(inner)
+    for i in range(len(outer) - n + 1):
+        if outer[i:i + n] == inner:
+            added = outer[:i] + outer[i + n:]
+            return any(re.search(r"[a-z]{3}", w) for w in added)
+    return False
+
+
+def _words(key: str) -> list[str]:
+    return [w for w in re.split(r"[^a-z0-9]+", key.lower()) if w]
 
 
 def link_files(part_names: dict[str, str], file_names: dict[str, str]) -> dict[str, list[str]]:

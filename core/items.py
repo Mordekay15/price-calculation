@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from core.linking import base_key, link_by_text
+from core.linking import base_key, contains_key, link_by_text
 from core.model import Choice
 
 # Paper sheets (mm, short × long): an outline this size is a drawing frame.
@@ -59,7 +59,8 @@ def group_sources(sources: list[Source], is_drawing=lambda source_id: True,
     its own that merely mentions another part number). ``pdf_text(key)`` is
     the text of the PDFs of a part number (``base_key``), "" when none.
     ``linked``, when given, gets how each source joined its item
-    (``part_number``, ``text``, ``folder`` or ``size``, see ``PartSource``).
+    (``part_number``, ``text``, ``folder``, ``name`` or ``size``, see
+    ``PartSource``).
     ``size_of(source id)`` is a source's flat size in mm, None when unknown:
     a DXF named otherwise joins the one STEP sheet body of its size."""
     linked = {} if linked is None else linked
@@ -93,11 +94,28 @@ def group_sources(sources: list[Source], is_drawing=lambda source_id: True,
             linked.update({s.id: "folder" for s in groups[key]})
             groups[others[0]].extend(groups.pop(key))
 
+    _join_by_name(groups, linked)
     _join_by_size(groups, size_of, linked)
 
     order = {s.id: i for i, s in enumerate(sources)}
     items = [sorted((s.id for s in members), key=order.get) for members in groups.values()]
     return sorted(items, key=lambda ids: order[ids[0]])
+
+
+def _join_by_name(groups: dict[str, list[Source]], linked: dict[str, str]) -> None:
+    """A group whose part number is another's with words added around it
+    (an export's "Flat-Pattern3 - <name>", a description after the number)
+    joins that one: the one with the longest such number, when only one
+    has it."""
+    for key in sorted(groups, key=len, reverse=True):
+        inner = [k for k in groups if k != key and contains_key(key, k)]
+        if not inner or key not in groups:
+            continue
+        best = max(map(len, inner))
+        found = [k for k in inner if len(k) == best]
+        if len(found) == 1:
+            linked.update({s.id: "name" for s in groups[key]})
+            groups[found[0]].extend(groups.pop(key))
 
 
 def _join_by_size(groups: dict[str, list[Source]], size_of, linked: dict[str, str]) -> None:
@@ -136,7 +154,7 @@ def _drawings(groups: dict[str, list[Source]], is_drawing):
 
 
 LINKED_BY = {"part_number": "osanumero", "text": "tekstin osanumero", "folder": "kansio",
-             "size": "STEP-mallin aihion koko"}
+             "name": "osanumero nimessä", "size": "STEP-mallin aihion koko"}
 
 
 def score_dxf(shape, texts: list[str], blank_mm: tuple[float, float] | None) -> Choice:

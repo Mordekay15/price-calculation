@@ -243,7 +243,7 @@ class PartSource:
 
     source_id: str                              # file id, or STEP file id|body key
     name: str                                   # as on the card
-    linked_by: str                              # part_number | text | folder | size
+    linked_by: str                              # part_number | text | folder | name | size
     choice: Choice
 
 

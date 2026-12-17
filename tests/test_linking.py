@@ -131,15 +131,18 @@ def test_a_name_with_a_description_links_by_its_leading_number():
                       {"d": "30300045 Pöydän kiinnityslevy.pdf"}) == {}
 
 
-def test_a_flat_exported_with_a_prefix_is_the_same_part():
-    # Inventor's flat of the drawing "FO FRONT PANEL … 3009569_V103.DWG".
-    flat = "Flat-Pattern3 - FO FRONT PANEL 16x_1_2 SPLITTER SC 1U 3009569_V103.DXF"
-    drawing = "FO FRONT PANEL 16x_1_2 SPLITTER SC 1U 3009569_V103.DWG"
-    assert base_key(flat) == base_key(drawing)
-    assert base_key("Levitys_100325.dxf") == base_key("Flat Pattern - 100325.dxf") == "100325"
-    # A name that only starts like it, or is only the label, keeps it.
-    assert base_key("flatbar 40x5.dxf") == "flatbar 40x5"
-    assert base_key("Flat-Pattern3.dxf") == "flat-pattern3"
+def test_a_name_holding_another_part_number_with_words_added_contains_it():
+    from core.linking import contains_key
+
+    flat = base_key("Flat-Pattern3 - FO FRONT PANEL 16x_1_2 SPLITTER SC 1U 3009569_V103.DXF")
+    drawing = base_key("FO FRONT PANEL 16x_1_2 SPLITTER SC 1U 3009569_V103.DWG")
+    assert contains_key(flat, drawing) and not contains_key(drawing, flat)
+    assert contains_key("13025 cover plate", "13025")
+    assert contains_key("view 2 - 13025", "13025")
+    # Only figures added: another part; no part number: no sure match.
+    assert not contains_key("2030523_02", "2030523")
+    assert not contains_key("bracket left", "bracket")
+    assert not contains_key("1302567", "13025")
 
 
 def test_a_version_after_the_part_number_is_not_part_of_it():
