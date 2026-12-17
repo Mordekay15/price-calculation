@@ -170,6 +170,7 @@ class Fact:
     - bom_qty: ``{"part_key", "kpl"}``    - fastener / bought_body: ``{"name", "kpl"}``
     - is_assembly (PDF): ``{"yes", "maybe", "by", "score", "cues", "why"}``, ``by`` from
       title | parts_list | callouts (see ``core.pdf_assembly``)
+    - note (PDF): str, a text note a reviewer added in a PDF viewer
 
     ``strength``: ``field`` (a PDF Material field) beats ``text``;
     ``measured`` is a STEP thickness."""
@@ -338,6 +339,7 @@ class Assembly:
     drawing_pdf: str | None = None              # its assembly drawing, a PDF on no card
     drawn: dict[str, int] = field(default_factory=dict)       # card id → kpl it calls out
     awaited: list[str] = field(default_factory=list)          # called out, not dropped
+    notes: list[str] = field(default_factory=list)            # written on its drawing's PDF
     fasteners_read: bool = False                # its drawing's notes are in bought
 
     @property

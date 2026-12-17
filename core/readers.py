@@ -249,6 +249,7 @@ def read_pdf_file(data: bytes, file_id: str, name: str) -> ReadResult:
     pages = [(p.number, p.text) for p in read]
     fields = material_fields(read)
     facts = [Fact("part_number", own, file_id, name)]
+    facts += [Fact("note", n, file_id, n, p.number) for p in read for n in p.notes]
     for page, text in fields:
         facts += _material_facts(text, file_id, page, "field")
     for page, text in pages:

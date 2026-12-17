@@ -175,13 +175,15 @@ def material_field(words: list[dict]) -> str:
 class PdfPage:
     """One page of a PDF as the PDF reader reads it: its text, its words
     (pdfplumber's ``extract_words``: ``text``, ``x0``, ``x1``, ``top``,
-    ``bottom``) and its size in points."""
+    ``bottom``) and its size in points. What a reviewer struck out in a PDF
+    viewer is left out, and what they wrote on it is read with the text."""
 
     number: int                     # from 1
-    text: str
+    text: str                       # its notes (see ``notes``) at the end
     words: list[dict]
     width: float = 0.0
     height: float = 0.0
+    notes: tuple[str, ...] = ()     # text notes a reviewer added in a PDF viewer
 
 
 def pdf_pages(data: bytes, max_pages: int = 3) -> list[PdfPage]:
@@ -197,11 +199,95 @@ def pdf_pages(data: bytes, max_pages: int = 3) -> list[PdfPage]:
             out = []
             for i, page in enumerate(pdf.pages[:max_pages]):
                 _text_only(page)
-                out.append(PdfPage(i + 1, page.extract_text() or "", page.extract_words(),
-                                   float(page.width), float(page.height)))
+                notes, marks = _comments(page)
+                gone = _struck_out(page, marks) if marks else set()
+                read = page.filter(lambda o: _char_key(o) not in gone) if gone else page
+                text = "\n".join([read.extract_text() or "", *notes])
+                out.append(PdfPage(i + 1, text, read.extract_words(),
+                                   float(page.width), float(page.height), tuple(notes)))
             return out
     except Exception:  # noqa: BLE001 - any unreadable PDF just gives nothing
         return []
+
+
+def _comments(page) -> tuple[list[str], list]:
+    """What a reviewer added in a PDF viewer: its text notes (FreeText), and
+    the marks that strike text out: the strokes drawn by hand (Ink, as
+    ``[(x, top), …]``) and the StrikeOut boxes (``(x0, top, x1, bottom)``)."""
+    notes, marks = [], []
+    height = float(page.height)
+    for a in page.annots or []:
+        kind = str(a.get("data", {}).get("Subtype", "")).strip("/'\"")
+        if kind == "FreeText" and (a.get("contents") or "").strip():
+            notes.append(a["contents"].strip())
+        elif kind == "Ink":
+            for s in a["data"].get("InkList") or []:
+                marks.append(_dense([(float(x), height - float(y)) for x, y in zip(s[0::2], s[1::2])]))
+        elif kind == "StrikeOut":
+            q = [float(v) for v in a["data"].get("QuadPoints") or []]
+            for k in range(0, len(q) - 7, 8):
+                xs, ys = q[k:k + 8:2], [height - y for y in q[k + 1:k + 8:2]]
+                marks.append((min(xs), min(ys), max(xs), max(ys)))
+    return notes, marks
+
+
+def _dense(points: list, step: float = 0.5) -> list:
+    """A stroke with points at most ``step`` apart: a viewer may save a
+    straight line as its two ends only."""
+    out = points[:1]
+    for (xa, ya), (xb, yb) in zip(points, points[1:]):
+        n = max(1, int(((xb - xa) ** 2 + (yb - ya) ** 2) ** 0.5 / step))
+        out += [(xa + (xb - xa) * i / n, ya + (yb - ya) * i / n) for i in range(1, n + 1)]
+    return out
+
+
+def _hit(c: dict, marks: list) -> bool:
+    """Whether a mark crosses a letter: a hand-drawn stroke through its
+    middle (a circle around a word passes outside it), or a StrikeOut box."""
+    x0, x1, top, bottom = c["x0"], c["x1"], c["top"], c["bottom"]
+    lo, hi = top + 0.2 * (bottom - top), bottom - 0.2 * (bottom - top)
+    for m in marks:
+        if isinstance(m, tuple):
+            if m[0] < x1 and x0 < m[2] and m[1] < hi and lo < m[3]:
+                return True
+        elif any(x0 <= x <= x1 and lo <= y <= hi for x, y in m):
+            return True
+    return False
+
+
+def _char_key(c: dict) -> tuple:
+    return (c.get("text"), round(c.get("x0", 0), 2), round(c.get("top", 0), 2))
+
+
+def _struck_out(page, marks: list) -> set[tuple]:
+    """The letters struck out (``_char_key``), whole words: a hand-drawn line
+    wobbles over some letters and past others. A run of words most of which
+    are crossed is struck out whole, but for its lone figures (a parts-list
+    row's item number and quantity stay, so the row reads as gone); so is
+    one whose part number is crossed out."""
+    words = page.extract_words(return_chars=True)
+    gone: set[tuple] = set()
+    lines: dict[int, list[dict]] = {}
+    for w in words:
+        lines.setdefault(round(w["top"] / 2), []).append(w)
+    for line in lines.values():
+        line.sort(key=lambda w: w["x0"])
+        runs, run = [], [line[0]]
+        for a, b in zip(line, line[1:]):
+            if b["x0"] - a["x1"] > 3 * (a["bottom"] - a["top"]):
+                runs.append(run)
+                run = []
+            run.append(b)
+        runs.append(run)
+        for run in runs:
+            hit = [w for w in run if any(_hit(c, marks) for c in w["chars"])]
+            text = [w for w in run if not w["text"].isdigit()]
+            # Most of its words crossed, or its part number crossed out.
+            if text and (len([w for w in hit if w in text]) * 2 >= len(text)
+                         or any(re.search(r"\d{5}", w["text"]) for w in hit)):
+                gone |= {_char_key(c) for w in run if not w["text"].isdigit() or w in hit
+                         for c in w["chars"]}
+    return gone
 
 
 def _text_only(page) -> None:

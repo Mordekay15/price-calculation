@@ -131,15 +131,16 @@ def sync_from_drawings(items: dict, facts: Callable[[str], list],
         if any(c.valid for c in scores) or not any(c.note == NO_BLANK for c in scores):
             continue
         pn = part_number(item.names[cid])
-        if found := _called(facts(cid), keys[cid], store.get(pn)):
-            drawings[cid] = (pn, *found)
+        said = facts(cid)
+        if found := _called(said, keys[cid], store.get(pn)):
+            drawings[cid] = (pn, *found, _notes(said))
     on_cards = {k for ks in keys.values() for k in ks}
     from_pdfs = {}
     for doc, (name, said) in (pdfs or {}).items():
         pn = part_number(name)
         yes = any(f.value["yes"] for f in said if f.kind == "is_assembly")
         if yes and pn not in on_cards and (found := _called(said, {pn}, store.get(pn))):
-            from_pdfs[doc] = (pn, *found)
+            from_pdfs[doc] = (pn, *found, _notes(said))
     for aid, a in list(store.items()):
         gone = a.drawing and a.drawing not in drawings
         gone_pdf = a.drawing_pdf and a.drawing_pdf not in from_pdfs
@@ -148,17 +149,17 @@ def sync_from_drawings(items: dict, facts: Callable[[str], list],
         if gone_pdf:
             a.drawing_pdf = None
         if (gone or gone_pdf) and not (a.drawing or a.drawing_pdf):
-            a.drawn, a.children, a.awaited, a.fasteners_read = {}, {}, [], False
+            a.drawn, a.children, a.awaited, a.notes, a.fasteners_read = {}, {}, [], [], False
             _drop_if_undescribed(aid)
     # The part numbers that are assemblies.
-    numbers = {pn for pn, _, _ in [*drawings.values(), *from_pdfs.values()]} | set(store)
-    for cid, (pn, expects, kpl) in drawings.items():
+    numbers = {v[0] for v in [*drawings.values(), *from_pdfs.values()]} | set(store)
+    for cid, (pn, expects, kpl, notes) in drawings.items():
         a = store.setdefault(pn, Assembly(pn, pn.upper()))
-        a.drawing = cid
+        a.drawing, a.notes = cid, notes
         _fill(a, expects, kpl, keys, numbers)
-    for doc, (pn, expects, kpl) in from_pdfs.items():
+    for doc, (pn, expects, kpl, notes) in from_pdfs.items():
         a = store.setdefault(pn, Assembly(pn, pn.upper()))
-        a.drawing_pdf = doc
+        a.drawing_pdf, a.notes = doc, notes
         _fill(a, expects, kpl, keys, numbers)
 
 
@@ -176,6 +177,11 @@ def _called(said: list, own: set[str], same: Assembly | None
             kpl.setdefault(f.value["part_key"], f.value["kpl"])
     several = has_several(kpl.get(k, 1) for k in expects)
     return (expects, kpl) if expects and (several or (same and same.step_file)) else None
+
+
+def _notes(said: list) -> list[str]:
+    """The notes a reviewer wrote on its drawing ("Toimitetaan vain …")."""
+    return list(dict.fromkeys(f.value for f in said if f.kind == "note"))
 
 
 def _fill(a: Assembly, expects: list[str], kpl: dict[str, int],
@@ -330,6 +336,8 @@ def _render_one(aid: str, a: Assembly, cards: dict[str, int],
                   on_click=undoable(_remove, f"kokoonpano {a.name}"),
                   args=(aid, card_of, remove_card),
                   help="Poistaa kokoonpanon ja sen osat (kortit, piirustuksen ja STEP-mallin).")
+        for note in a.notes:
+            st.info(note, icon="📝")
         if a.awaited:
             st.warning("Puuttuvat osat: " + ", ".join(a.awaited)
                        + ". Lataa niiden tiedostot tai lisää ne ostettuina osina.")

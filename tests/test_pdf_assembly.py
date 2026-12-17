@@ -234,3 +234,64 @@ def test_a_parts_list_with_names_in_the_part_number_column():
     assert [(r.item, r.qty, r.number, r.bought) for r in found.rows] == [
         (1, 1, "", True), (2, 2, "", True), (3, 1, "2030523_02", False), (4, 1, "", True),
         (5, 1, "2030523_01", False), (6, 2, "20245130131", False), (7, 8, "", True)]
+
+
+def _word(text, x0, top, size=8.0, w=4.0):
+    chars = [{"object_type": "char", "text": ch, "x0": x0 + i * w, "x1": x0 + (i + 1) * w,
+              "top": top, "bottom": top + size} for i, ch in enumerate(text)]
+    return {"text": text, "x0": x0, "x1": x0 + len(text) * w, "top": top, "bottom": top + size,
+            "chars": chars}
+
+
+def test_a_reviewers_notes_are_read_and_what_they_struck_out_left_out():
+    from types import SimpleNamespace
+
+    from core.materials import _char_key, _comments, _struck_out
+
+    H = 800.0
+    # Row 1 struck through by hand, row 2 its part number crossed out, row 3
+    # circled (a circle passes around the words, not through them).
+    words = [_word("1", 100, 40), _word("Threaded", 120, 40), _word("rod", 160, 40),
+             _word("2", 100, 60), _word("2030523_01", 120, 60), _word("Case", 165, 60),
+             _word("1mm)", 185, 60),
+             _word("3", 100, 80), _word("2030523_02", 120, 80), _word("Top", 165, 80)]
+    line = [130, H - 44, 175, H - 44]                       # through row 1's middle
+    cross = [121, H - 58, 150, H - 70]                      # an X over 2030523_01
+    circle = [118, H - 78, 180, H - 78, 180, H - 90, 118, H - 90]
+    annots = [{"data": {"Subtype": "/'Ink'", "InkList": [line]}},
+              {"data": {"Subtype": "/'Ink'", "InkList": [cross, circle]}},
+              {"data": {"Subtype": "/'FreeText'"}, "contents": "2024513-0.1.4"}]
+    page = SimpleNamespace(height=H, annots=annots,
+                           extract_words=lambda return_chars=False: words)
+    notes, marks = _comments(page)
+    assert notes == ["2024513-0.1.4"]
+    gone = _struck_out(page, marks)
+    left = {w["text"] for w in words if not any(_char_key(c) in gone for c in w["chars"])}
+    # Each struck row keeps only its item number, so it reads as gone.
+    assert left == {"1", "2", "3", "2030523_02", "Top"}
+
+
+def test_the_notes_on_an_assembly_drawing_are_shown_on_its_assembly():
+    from streamlit.testing.v1 import AppTest
+
+    def page():
+        from types import SimpleNamespace
+
+        import streamlit as st
+
+        from core.items import Choice
+        from core.model import Fact
+        from view import assemblies
+
+        plate = SimpleNamespace(names={"p": "100325.dxf"},
+                                scores={"p": Choice(100, "puhdas aihio")})
+        said = [Fact("is_assembly", {"yes": True}, "d", ""),
+                Fact("called_out", "100325", "d"), Fact("bom_qty", {"part_key": "100325",
+                                                                    "kpl": 2}, "d"),
+                Fact("note", "Toimitetaan vain kansi.", "d")]
+        assemblies.sync_from_drawings({"p": plate}, lambda cid: [], {"d": ("100200.pdf", said)})
+        st.session_state["notes"] = st.session_state[assemblies.ASSEMBLIES]["100200"].notes
+
+    at = AppTest.from_function(page).run()
+    assert not at.exception
+    assert at.session_state["notes"] == ["Toimitetaan vain kansi."]

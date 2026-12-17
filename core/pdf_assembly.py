@@ -230,6 +230,9 @@ def parts_list(page: PdfPage) -> tuple[bool, list[BomRow]]:
                 if abs(nxt[0]["top"] - last[0]["top"]) > 3 * h:
                     break
                 row = _row(nxt, cols, x_lo, x_hi)
+                if row is None and all(_INT.match(w["text"]) for w in nxt):
+                    last, k = nxt, k + step     # a row struck out: its figures left
+                    continue
                 if row is None:
                     break
                 rows.append(row)
