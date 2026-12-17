@@ -261,10 +261,8 @@ def rect_options(
     margin_pct: float = 0.0,
     edges: EdgeGaps = EdgeGaps(),
     rankavali_mm: int = 0,
-    stock: dict[tuple[int, int], float] | None = None,
 ) -> GroupCost | None:
-    """``core.sheet_cost.compute_options`` with the bounding-box packer
-    (``stock``: sheets in stock by size, see there).
+    """``core.sheet_cost.compute_options`` with the bounding-box packer.
 
     Each piece is grown by the cut gap (rankaväli) on its right and bottom
     side, so the packer leaves that gap between parts. The usable area is
@@ -344,5 +342,5 @@ def rect_options(
     return compute_options(
         lookup, material, thickness, thickness_mm,
         n_pieces=sum(quantities), part_area_mm2=part_area_mm2, pack=pack_fn,
-        margin_pct=margin_pct, mix=mixed.plan, stock=stock,
+        margin_pct=margin_pct, mix=mixed.plan,
     )

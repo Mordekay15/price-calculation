@@ -594,10 +594,8 @@ def sparrow_options(
     on_progress=None,
     renest_fn=None,
     parallel: int = 1,
-    stock: dict[tuple[int, int], float] | None = None,
 ) -> GroupCost | None:
-    """``core.sheet_cost.compute_options`` with Sparrow shape nesting
-    (``stock``: sheets in stock by size, see there).
+    """``core.sheet_cost.compute_options`` with Sparrow shape nesting.
 
     ``on_progress``, if given, receives ``("size", index=, count=, w=, h=)``
     before each sheet size, ``("sheet", w=, h=, placed=, total=)`` each time
@@ -630,17 +628,16 @@ def sparrow_options(
             kept.setdefault((sw, sh), []).append(size)
         return packings
 
-    def mix(prices, limits=None):
+    def mix(prices):
         for sw, sh, _ in size_prices(lookup, material, thickness):
             if kept.get((sw, sh)):
                 mixed.keep(*kept[(sw, sh)].pop(0).args)
-        return mixed.plan(prices, limits)
+        return mixed.plan(prices)
 
     return compute_options(
         lookup, material, thickness, thickness_mm,
         n_pieces=n_pieces, part_area_mm2=part_area_mm2, pack=pack_fn,
         margin_pct=margin_pct, on_progress=on_progress, mix=mix, workers=parallel,
-        stock=stock,
     )
 
 
