@@ -14,6 +14,11 @@ than once (``core.assemblies.has_several``). One item × 1 is a part.
   numbers, × their BOM kpl, else 1 each (the
   drawing is shown in it, not among the cards); the ones
   neither dropped yet nor added as bought parts are listed as awaited.
+- **From an assembly PDF.** A PDF whose parts list, title or part numbers
+  say it is an assembly drawing (``core.pdf_assembly``) does the same: on a
+  drawing card it is one of that card's files, on no card it makes the
+  assembly itself, its parts and kpl from its parts list. A PDF of a
+  number that is a part's card stays that card's drawing.
 - **Not from a part's fasteners.** The fasteners a part's drawing calls out
   (e.g. "M5-PURISTEMUTTERIT X4KPL") are the part's own Ostetut osat, on its
   card (``view.work``), and come with it into any assembly. Only an assembly
@@ -42,7 +47,7 @@ from core.assemblies import has_several
 from core.items import NO_BLANK
 from core.linking import base_key
 from core.model import Assembly
-from view import bom, bought
+from view import attachments, bom, bought
 from view.ui import st
 from view.undo import undoable
 
@@ -102,14 +107,22 @@ def part_number(name: str) -> str:
     return base_key(name.rsplit(".", 1)[0] if "." in name else name)
 
 
-def sync_from_drawings(items: dict, facts: Callable[[str], list]) -> None:
+def sync_from_drawings(items: dict, facts: Callable[[str], list],
+                       pdfs: dict[str, tuple[str, list]] | None = None) -> None:
     """Make an assembly of every assembly drawing among the cards: ``items``
     are the cards (``core.model.Part`` by card id), ``facts(card id)`` what
-    the readers read from its drawings (``core.model.Fact``: the part numbers
-    it calls out, its BOM lines). Each part number it calls out is a card in it, or
-    a subassembly when that number is another assembly's; × the kpl its BOM
-    lines give, else 1. One assembly per part number: a drawing of a STEP
-    assembly's number joins it."""
+    the readers read from its drawings and their PDFs (``core.model.Fact``:
+    the part numbers it calls out, its BOM lines). Each part number it calls
+    out is a card in it, or a subassembly when that number is another
+    assembly's; × the kpl its BOM lines give, else 1.
+
+    ``pdfs`` are the PDFs on no card, ``{doc id: (file name, facts)}``: one
+    the PDF reader found to be an assembly drawing (its ``is_assembly`` fact,
+    see ``core.pdf_assembly``) makes an assembly too. A card's drawing and its
+    PDF are one source; a PDF whose number is a card's makes none.
+
+    One assembly per part number, however many files describe it: a drawing
+    of a STEP assembly's number joins it."""
     store = _store()
     keys = {cid: {base_key(n) for n in item.names.values()} for cid, item in items.items()}
     drawings = {}
@@ -117,35 +130,66 @@ def sync_from_drawings(items: dict, facts: Callable[[str], list]) -> None:
         scores = item.scores.values()
         if any(c.valid for c in scores) or not any(c.note == NO_BLANK for c in scores):
             continue
-        said = facts(cid)
-        expects = list(dict.fromkeys(f.value for f in said if f.kind == "called_out"
-                                     and f.value not in keys[cid]))
-        kpl: dict[str, int] = {}
-        for f in said:
-            if f.kind == "bom_qty":
-                kpl.setdefault(f.value["part_key"], f.value["kpl"])
         pn = part_number(item.names[cid])
-        # One item × 1 is no assembly, unless the drawing is of a STEP one.
-        if expects and (has_several(kpl.get(k, 1) for k in expects)
-                        or (pn in store and store[pn].step_file)):
-            drawings[cid] = (pn, expects, kpl)
+        if found := _called(facts(cid), keys[cid], store.get(pn)):
+            drawings[cid] = (pn, *found)
+    on_cards = {k for ks in keys.values() for k in ks}
+    from_pdfs = {}
+    for doc, (name, said) in (pdfs or {}).items():
+        pn = part_number(name)
+        yes = any(f.value["yes"] for f in said if f.kind == "is_assembly")
+        if yes and pn not in on_cards and (found := _called(said, {pn}, store.get(pn))):
+            from_pdfs[doc] = (pn, *found)
     for aid, a in list(store.items()):
-        if a.drawing and a.drawing not in drawings:
-            a.drawing, a.drawn, a.children, a.awaited, a.fasteners_read = None, {}, {}, [], False
+        gone = a.drawing and a.drawing not in drawings
+        gone_pdf = a.drawing_pdf and a.drawing_pdf not in from_pdfs
+        if gone:
+            a.drawing = None
+        if gone_pdf:
+            a.drawing_pdf = None
+        if (gone or gone_pdf) and not (a.drawing or a.drawing_pdf):
+            a.drawn, a.children, a.awaited, a.fasteners_read = {}, {}, [], False
             _drop_if_undescribed(aid)
     # The part numbers that are assemblies.
-    numbers = {pn for pn, _, _ in drawings.values()} | set(store)
+    numbers = {pn for pn, _, _ in [*drawings.values(), *from_pdfs.values()]} | set(store)
     for cid, (pn, expects, kpl) in drawings.items():
         a = store.setdefault(pn, Assembly(pn, pn.upper()))
         a.drawing = cid
-        # Every card of a number called out is in it, not only one of them.
-        found = {other: k for k in expects if k not in numbers
-                 for other, ks in keys.items() if k in ks}
-        a.children = {k: kpl.get(k, 1) for k in expects if k in numbers and k != pn}
-        a.drawn = {c: kpl.get(k, 1) for c, k in found.items()}
-        named = {base_key(b.name) for b in a.bought}
-        a.awaited = [k.upper() for k in expects
-                     if k not in found.values() and k not in a.children and k not in named]
+        _fill(a, expects, kpl, keys, numbers)
+    for doc, (pn, expects, kpl) in from_pdfs.items():
+        a = store.setdefault(pn, Assembly(pn, pn.upper()))
+        a.drawing_pdf = doc
+        _fill(a, expects, kpl, keys, numbers)
+
+
+def _called(said: list, own: set[str], same: Assembly | None
+            ) -> tuple[list[str], dict[str, int]] | None:
+    """The part numbers a drawing calls out (``own`` left out) and the kpl
+    its BOM gives each, or None when they are no assembly: one item × 1,
+    unless the drawing is of a STEP assembly (``same``, the one of its
+    number)."""
+    expects = list(dict.fromkeys(f.value for f in said if f.kind == "called_out"
+                                 and f.value not in own))
+    kpl: dict[str, int] = {}
+    for f in said:
+        if f.kind == "bom_qty":
+            kpl.setdefault(f.value["part_key"], f.value["kpl"])
+    several = has_several(kpl.get(k, 1) for k in expects)
+    return (expects, kpl) if expects and (several or (same and same.step_file)) else None
+
+
+def _fill(a: Assembly, expects: list[str], kpl: dict[str, int],
+          keys: dict[str, set[str]], numbers: set[str]) -> None:
+    """An assembly drawing's parts: every card of a number it calls out (not
+    only one of them), the subassemblies, and the numbers not dropped yet
+    (``awaited``)."""
+    found = {other: k for k in expects if k not in numbers
+             for other, ks in keys.items() if k in ks}
+    a.children = {k: kpl.get(k, 1) for k in expects if k in numbers and k != a.id}
+    a.drawn = {c: kpl.get(k, 1) for c, k in found.items()}
+    named = {base_key(b.name) for b in a.bought}
+    a.awaited = [k.upper() for k in expects
+                 if k not in found.values() and k not in a.children and k not in named]
 
 
 def _widget(aid: str) -> str:
@@ -166,7 +210,7 @@ def sync_drawing_fasteners(lines: dict[str, list[tuple[str, int]]],
     its assembly's bought parts, added once. A part's own fasteners are not
     here: they stay on its card (``view.work``), wherever the part goes."""
     for a in _store().values():
-        cid = a.drawing
+        cid = a.drawing or a.drawing_pdf
         if cid and lines.get(cid) and not a.fasteners_read:
             a.fasteners_read = True
             _add_bought(a, bought.fastener_parts(lines[cid], material(cid), "piirustus"))
@@ -176,6 +220,13 @@ def drawings() -> dict[str, str]:
     """``{assembly id: card id}`` of the assemblies made from a drawing: that
     card is the assembly's drawing, not one of its parts."""
     return {aid: a.drawing for aid, a in _store().items() if a.drawing}
+
+
+def pdf_drawings() -> dict[str, str]:
+    """``{assembly id: PDF id}`` of the assemblies whose drawing is a PDF on
+    no card."""
+    return {aid: a.drawing_pdf for aid, a in _store().items()
+            if a.drawing_pdf and not a.drawing}
 
 
 def _cards_of(a: Assembly, card_of: dict[str, str]) -> dict[str, int]:
@@ -261,6 +312,9 @@ def _origin(a: Assembly) -> str | None:
     if a.drawing:
         return ("Tehty kokoonpanopiirustuksesta: osat ovat piirustuksessa mainitut "
                 "osanumerot, 1 kpl / kokoonpano kukin. Tarkista määrät piirustuksesta.")
+    if a.drawing_pdf:
+        return ("Tehty kokoonpanopiirustuksen PDF:stä: osat ja määrät sen osaluettelosta "
+                "tai mainituista osanumeroista. Tarkista määrät piirustuksesta.")
     return None
 
 
@@ -292,7 +346,7 @@ def _render_one(aid: str, a: Assembly, cards: dict[str, int],
 
 def _remove(aid: str, card_of: dict[str, str], remove_card: Callable[[str], None]) -> None:
     """The assembly's "Poista": it goes with its parts' cards (a card in
-    another assembly too stays), its drawing and its STEP file."""
+    another assembly too stays), its drawing (card or PDF) and its STEP file."""
     store = _store()
     a = store.pop(aid, None)
     bought.reset(_widget(aid))
@@ -302,6 +356,8 @@ def _remove(aid: str, card_of: dict[str, str], remove_card: Callable[[str], None
     for cid in [*_cards_of(a, card_of), *filter(None, [a.drawing])]:
         if cid not in others:
             remove_card(cid)
+    if a.drawing_pdf:
+        attachments.remove_doc(a.drawing_pdf)
     if a.step_file:
         bom.remove_model(a.step_file)
 

@@ -173,13 +173,15 @@ def material_field(words: list[dict]) -> str:
 
 @dataclass(frozen=True)
 class PdfPage:
-    """One page of a PDF as the PDF reader reads it: its text and its words
+    """One page of a PDF as the PDF reader reads it: its text, its words
     (pdfplumber's ``extract_words``: ``text``, ``x0``, ``x1``, ``top``,
-    ``bottom``)."""
+    ``bottom``) and its size in points."""
 
     number: int                     # from 1
     text: str
     words: list[dict]
+    width: float = 0.0
+    height: float = 0.0
 
 
 def pdf_pages(data: bytes, max_pages: int = 3) -> list[PdfPage]:
@@ -195,7 +197,8 @@ def pdf_pages(data: bytes, max_pages: int = 3) -> list[PdfPage]:
             out = []
             for i, page in enumerate(pdf.pages[:max_pages]):
                 _text_only(page)
-                out.append(PdfPage(i + 1, page.extract_text() or "", page.extract_words()))
+                out.append(PdfPage(i + 1, page.extract_text() or "", page.extract_words(),
+                                   float(page.width), float(page.height)))
             return out
     except Exception:  # noqa: BLE001 - any unreadable PDF just gives nothing
         return []

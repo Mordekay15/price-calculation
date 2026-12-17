@@ -238,9 +238,11 @@ def _bom_facts(text: str, file_id: str, page: int, own: str) -> list[Fact]:
 
 def read_pdf_file(data: bytes, file_id: str, name: str) -> ReadResult:
     """A PDF: no shape, only facts (material, part numbers, BOM lines,
-    fastener callouts)."""
+    fastener callouts, and whether it is an assembly drawing, see
+    ``core.pdf_assembly``)."""
     from core.fasteners import page_fasteners
     from core.materials import material_fields, pdf_pages
+    from core.pdf_assembly import analyse
 
     own = base_key(name)
     read = pdf_pages(data)              # opened and read once, for all three
@@ -255,10 +257,39 @@ def read_pdf_file(data: bytes, file_id: str, name: str) -> ReadResult:
         facts += _bom_facts(text, file_id, page, own)
     facts += [Fact("fastener", {"name": n, "kpl": k}, file_id, f"{n} {k} PCS")
               for n, k in page_fasteners(read)]
+    if read:
+        facts += _assembly_facts(analyse(read, own), file_id, facts)
     result = ReadResult(file_id, facts=facts, record=(pages, fields))
     if not pages:
         result.problems.append("PDF-tiedostoa ei voi avata.")
     return result
+
+
+def _assembly_facts(found, file_id: str, facts: list[Fact]) -> list[Fact]:
+    """The recogniser's verdict (``is_assembly``, as in the data model:
+    ``yes``, and ``by`` title | parts_list | callouts, plus ``maybe``,
+    ``score``, each cue that counted and ``why``), and its parts-list rows as
+    ``bom_qty`` and ``called_out`` facts the text lines didn't already give."""
+    from core.pdf_assembly import ASSEMBLY, MAYBE
+
+    qty = {f.value["part_key"] for f in facts if f.kind == "bom_qty"}
+    said = {f.value for f in facts if f.kind == "called_out"}
+    out = [Fact("is_assembly", {"yes": found.verdict == ASSEMBLY, "maybe": found.verdict == MAYBE,
+                                "by": found.by(), "score": found.score, "why": found.why(),
+                                "cues": [{"key": c.key, "label": c.label, "weight": c.weight,
+                                          "page": c.page} for c in found.cues]},
+                file_id, found.why())]
+    for r in found.rows:
+        if not r.number:
+            continue
+        if r.number not in qty:
+            qty.add(r.number)
+            out.append(Fact("bom_qty", {"part_key": r.number, "kpl": r.qty}, file_id,
+                            f"{r.item or ''} {r.number} {r.name} {r.qty}".strip()))
+        if not r.bought and r.number not in said:
+            said.add(r.number)
+            out.append(Fact("called_out", r.number, file_id, r.number))
+    return out
 
 
 # ── Any file ──────────────────────────────────────────────────────────────────
