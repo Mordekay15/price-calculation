@@ -158,16 +158,16 @@ def render_work_inputs(key: str, *, material: str | None, thickness: str | None,
             n_fasteners = sum(b.qty for b in bought_parts)
             eur_per_fastener, eur_per_insert = 0.0, 0.0
         # A card in an assembly is welded there (the assembly's Hitsaus).
-        weld_m, weld_m_per_h, weld_eur_per_h = 0.0, _WELD_M_PER_H, _WELD_EUR_PER_H
+        weld_m, weld_m_per_h, weld_eur_per_h = 0.0, WorkRates.weld_m_per_h, WorkRates.weld_eur_per_h
         if not in_assembly:
             c = st.columns(4)
             weld_m = c[0].number_input("Hitsaus (m/kpl)", min_value=0.0, value=0.0,
                                        step=0.1, key=f"work_weld_{key}")
             weld_m_per_h = c[1].number_input("Hitsausnopeus (m/h)", min_value=0.1,
-                                             value=_WELD_M_PER_H, step=0.1,
+                                             value=WorkRates.weld_m_per_h, step=0.1,
                                              key=f"work_weld_mph_{key}")
             weld_eur_per_h = c[2].number_input("Hitsaus (€/h)", min_value=0.0,
-                                               value=_WELD_EUR_PER_H, step=5.0,
+                                               value=WorkRates.weld_eur_per_h, step=5.0,
                                                key=f"work_weld_eph_{key}")
 
         c = st.columns(4)
@@ -199,7 +199,6 @@ def render_work_inputs(key: str, *, material: str | None, thickness: str | None,
 
 
 _DEFAULTS = WorkInputs()
-_WELD_M_PER_H, _WELD_EUR_PER_H = _DEFAULTS.weld_m_per_h, _DEFAULTS.weld_eur_per_h
 
 
 def _hit_price(col, key: str) -> float:

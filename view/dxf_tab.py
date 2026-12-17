@@ -446,9 +446,8 @@ def _render_part_config(
 
         # A drawing the reader couldn't read on its own, fixed by hand: the
         # part chosen on its sheet, lines inside the part marked as not cut.
-        if fixes.apply_not_cut(shape) and not is_headless():
-            st.rerun()          # scored and drawn again without the lines
         sheet = fixes.view_source(shape, item, shape_of)
+        choosing = sheet is not None and fixes.chosen_view(sheet) is None
         if sheet is not None:
             fixes.render_view_picker(sheet)
         preview_col, input_col = st.columns([1, 3])
@@ -465,7 +464,7 @@ def _render_part_config(
             return None
         with input_col:
             size = _checked_size(fid, shape, hdr[1], _unit_reason(shape, item, doc_ids),
-                                 choose=sheet is not None and sheet.views.picked is None)
+                                 choose=choosing)
             fixes.render_not_cut(shape)
             fixes.render_outer_edge(shape)
         if not is_headless():
@@ -477,8 +476,7 @@ def _render_part_config(
                                     "lasketa taivutuksiksi.")
         if size is None:
             _row(fid, idx, shape,
-                 f"{_OPEN} valitse osa piirustuksesta" if sheet is not None
-                 and sheet.views.picked is None
+                 f"{_OPEN} valitse osa piirustuksesta" if choosing
                  else f"{_PROBLEM} ei hinnoiteltavissa" if shape.problems
                  else f"{_OPEN} vahvista mittayksikkö")
             return None
@@ -506,10 +504,7 @@ def _render_part_config(
 
     return Product(fid, item.material.value, item.thickness.value, size[0], size[1],
                    item.qty.value, item.work, name=shape.name, shape=shape, angles=angles,
-                   # What was fixed by hand is part of what is nested.
-                   source=item.chosen
-                   + (f"#{shape.views.picked}" if shape.views is not None else "")
-                   + ("#edge" if shape.drawn_rings is not None else ""))
+                   source=item.chosen)
 
 
 def _render_preview(shape: FlatShape, bends: list | None = None) -> None:

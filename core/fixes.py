@@ -1,19 +1,19 @@
 """What the user fixes by hand on a drawing the reader couldn't read on its
-own, pure (no Streamlit):
+own, pure (no Streamlit). The choices are a ``ShapeFix`` on the file's
+``PartSource``; the reader's ``FlatShape`` is never changed: ``apply`` builds
+the fixed shape from it, and the cards, the nesting and the price read that.
 
 - **Choosing the part** on a drawing sheet whose views the reader couldn't
-  tell apart (``FlatShape.views``): ``pick_view`` makes the chosen view's
-  part the file's shape, exactly as if the reader had picked it.
+  tell apart (``FlatShape.views``): the chosen view's part is the file's
+  shape, exactly as if the reader had picked it (``picked``).
 - **Marking lines as not cut** when lines inside the part close into no
-  outline (``FlatShape.unclosed``): ``set_not_cut`` moves them to the part's
-  markings (drawn, never cut) and takes the problem off once none is left.
-
+  outline (``unclosed_lines``): they move to the part's markings (drawn,
+  never cut) and the problem goes once none is left.
 - **Using the outer edge** of an outline that crosses itself (edges drawn
-  over each other, a flange drawn folded onto the plate): ``use_outer_edge``
-  replaces each such ring with the edge round everything it encloses.
+  over each other, a flange drawn folded onto the plate): each such ring is
+  replaced with the edge round everything it encloses.
 
-Each can be taken back, and each changes the ``ReadResult`` in place, so the
-cards, the nesting and the price read the fixed shape."""
+Each is taken back by clearing it in the ``ShapeFix``."""
 
 from __future__ import annotations
 
@@ -27,51 +27,57 @@ from core.dxf import (
     is_unclosed_problem,
     unclosed_problem,
 )
-from core.items import looks_like_drawing
-from core.model import FlatShape, ReadResult
+from core.model import FlatShape, ShapeFix
 
 
-def pick_view(result: ReadResult, k: int | None) -> FlatShape | None:
-    """Make view ``k`` of the file's drawing sheet its part (None: no view,
-    as read). Returns the file's shape after, None when it has no views."""
-    at = next((i for i, s in enumerate(result.shapes) if s.views is not None), None)
-    if at is None:
-        return None
-    choice = result.shapes[at].views
-    if k is not None and not 0 <= k < len(choice.options):
-        k = None
-    choice.picked = k
-    shape = choice.unread if k is None else replace(choice.options[k], views=choice)
-    result.shapes[at] = shape
-    result.is_drawing = looks_like_drawing(shape)
-    return shape
+def apply(shape: FlatShape, fix: ShapeFix) -> FlatShape:
+    """The file's shape with what was fixed by hand (``shape`` itself when
+    nothing was)."""
+    if not fix:
+        return shape
+    out = picked(shape, fix.view)
+    if fix.not_cut:
+        out = _not_cut(out, fix.not_cut)
+    if fix.outer_edge and can_use_outer_edge(out):
+        out = _outer_edge(out)
+    return out
+
+
+def picked(shape: FlatShape, view: int | None) -> FlatShape:
+    """The part of view ``view`` of the file's drawing sheet (keeping the
+    sheet's views to choose again); ``shape`` as read for None, a view that
+    isn't there, or a shape without views."""
+    choice = shape.views
+    if choice is None or view is None or not 0 <= view < len(choice.options):
+        return shape
+    return replace(choice.options[view], views=choice)
+
+
+def chosen_view(shape: FlatShape, fix: ShapeFix) -> int | None:
+    """The view chosen on the file's drawing sheet, None when none is."""
+    return fix.view if picked(shape, fix.view) is not shape else None
 
 
 def unclosed_lines(shape: FlatShape) -> list[list]:
     """The lines inside the part that close into no outline, in a fixed
-    order (the ones marked as not cut too)."""
-    if shape.unclosed is None:
-        shape.unclosed = [line for line in shape.open_cuts if not is_slit(line)]
-    return shape.unclosed
+    order: what the user can mark as not cut, by index."""
+    return [line for line in shape.open_cuts if not is_slit(line)]
 
 
-def set_not_cut(shape: FlatShape, marked) -> None:
-    """Say which of ``unclosed_lines`` (by index) are drawing marks, not
-    cuts: they become markings, the rest stay cuts that block pricing."""
+def _not_cut(shape: FlatShape, marked: frozenset[int]) -> FlatShape:
+    """``marked`` (indices into ``unclosed_lines``) moved from the cuts to
+    the markings; the rest stay cuts that block pricing."""
     lines = unclosed_lines(shape)
-    marked = frozenset(i for i in marked if 0 <= i < len(lines))
-    for i, line in enumerate(lines):
-        cut = any(c is line for c in shape.open_cuts)
-        if i in marked and cut:
-            shape.open_cuts = [c for c in shape.open_cuts if c is not line]
-            shape.markings = [*shape.markings, line]
-        elif i not in marked and not cut:
-            shape.markings = [m for m in shape.markings if m is not line]
-            shape.open_cuts = [*shape.open_cuts, line]
-    shape.not_cut = marked
-    left = len(lines) - len(marked)
-    shape.problems = ([p for p in shape.problems if not is_unclosed_problem(p)]
-                      + ([unclosed_problem(left)] if left else []))
+    off = [line for i, line in enumerate(lines) if i in marked]
+    if not off:
+        return shape
+    left = len(lines) - len(off)
+    return replace(
+        shape,
+        open_cuts=[c for c in shape.open_cuts if not any(c is line for line in off)],
+        markings=[*shape.markings, *off],
+        problems=([p for p in shape.problems if not is_unclosed_problem(p)]
+                  + ([unclosed_problem(left)] if left else [])))
 
 
 def crossings(ring: list) -> list[tuple[float, float]]:
@@ -111,25 +117,16 @@ def outer_edge(ring: list) -> list | None:
 
 
 def can_use_outer_edge(shape: FlatShape) -> bool:
-    """Is this fix on offer: the shape is (or was, before the fix) refused
-    for an outline that crosses itself?"""
-    return shape.drawn_rings is not None or SELF_CROSSING in shape.problems
+    """Is this fix on offer: the shape (before the fix) is refused for an
+    outline that crosses itself?"""
+    return SELF_CROSSING in shape.problems
 
 
-def use_outer_edge(shape: FlatShape, on: bool = True) -> bool:
-    """Replace each ring that crosses itself with its outer edge (``on``
-    False: as drawn again). Returns whether every crossing is gone."""
-    if shape.drawn_rings is None:
-        if not on:
-            return False
-        shape.drawn_rings = (shape.outline, shape.holes)
-    outline, holes = shape.drawn_rings
-    if on:
-        fixed = [(outer_edge(r) or r) if crosses_itself(r) else r for r in (outline, *holes)]
-        shape.outline, shape.holes = fixed[0], fixed[1:]
-    else:
-        shape.outline, shape.holes, shape.drawn_rings = outline, holes, None
-    left = any(crosses_itself(r) for r in (shape.outline, *shape.holes))
-    shape.problems = ([p for p in shape.problems if p != SELF_CROSSING]
-                      + ([SELF_CROSSING] if left else []))
-    return not left
+def _outer_edge(shape: FlatShape) -> FlatShape:
+    """Each ring that crosses itself replaced with its outer edge."""
+    fixed = [(outer_edge(r) or r) if crosses_itself(r) else r
+             for r in (shape.outline, *shape.holes)]
+    left = any(map(crosses_itself, fixed))
+    return replace(shape, outline=fixed[0], holes=fixed[1:],
+                   problems=([p for p in shape.problems if p != SELF_CROSSING]
+                             + ([SELF_CROSSING] if left else [])))

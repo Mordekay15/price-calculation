@@ -40,6 +40,17 @@ def test_a_nesting_angle_change_re_nests_the_group():
     assert _sig(KEY, PRODS, settings()) != _sig(KEY, fixed, settings())
 
 
+def test_a_shape_changed_by_hand_re_nests_the_group():
+    # The same file, its outline changed (e.g. the outer edge used): nested again.
+    from core.model import FlatShape
+
+    drawn = FlatShape("f", [(0, 0), (300, 0), (300, 200), (0, 200)])
+    edge = replace(drawn, outline=[(0, 0), (300, 0), (300, 180), (0, 200)])
+    a, b = (replace(PRODS[0], shape=s, source="f") for s in (drawn, edge))
+    assert _sig(KEY, [a], settings()) != _sig(KEY, [b], settings())
+    assert _sig(KEY, [a], settings()) == _sig(KEY, [replace(a, shape=replace(drawn))], settings())
+
+
 def test_a_price_set_later_nests_a_changed_price_only_prices():
     # Copper first unpriced has no sheet size to nest on: priced later, it is
     # nested. A changed €/kg keeps the nesting (it is priced again), as does a
@@ -829,12 +840,11 @@ def test_the_part_is_chosen_on_a_sheet_and_stray_lines_are_marked_on_the_card():
 
     at.button(key="dxf_view_pick_s_1").click().run()         # the second view is the part
     assert not at.exception
-    assert at.session_state["priced"] == [("s", 100, "s#1")]
+    assert at.session_state["priced"] == [("s", 100, "s")]
 
-    at.session_state["dxf_notcut_p"] = [0]                   # the line is a drawing mark
-    at.run()
+    at.pills(key="dxf_notcut_p").set_value([0]).run()        # the line is a drawing mark
     assert not at.exception
-    assert at.session_state["priced"] == [("s", 100, "s#1"), ("p", 300, "p")]
+    assert at.session_state["priced"] == [("s", 100, "s"), ("p", 300, "p")]
 
     at.button(key="dxf_view_pick_s_none").click().run()      # the choice taken back
     assert at.session_state["priced"] == [("p", 300, "p")]
@@ -871,7 +881,7 @@ def test_the_outer_edge_of_a_self_crossing_outline_is_used_from_the_card():
 
     at.button(key="dxf_view_edge_on_p").click().run()
     assert not at.exception and not at.error
-    assert at.session_state["priced"] == [("p", 300, "p#edge")]
+    assert at.session_state["priced"] == [("p", 300, "p")]
 
     at.button(key="dxf_view_edge_off_p").click().run()       # taken back
     assert at.session_state["priced"] == [] and at.error

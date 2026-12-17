@@ -61,7 +61,7 @@ def shape_from_report(report: DxfReport, origin: str, layers: list[str] | None =
             shape.views = ViewChoice(
                 report.dropped, [o.on_sheet for o in report.view_options],
                 [shape_from_report(o, origin, layers, unit_guessed)
-                 for o in report.view_options], unread=shape)
+                 for o in report.view_options])
         return shape
     return FlatShape(
         origin=origin,
@@ -79,8 +79,6 @@ def shape_from_report(report: DxfReport, origin: str, layers: list[str] | None =
 
 
 def _from_dxf_file(f: DxfFile, file_id: str, name: str, record=None) -> ReadResult:
-    from core.items import looks_like_drawing
-
     report = f.part()
     layers = f.suggested_layers() if f.pieces else None
     f.forget_lines()                    # the part is all that's used after (memory)
@@ -92,10 +90,8 @@ def _from_dxf_file(f: DxfFile, file_id: str, name: str, record=None) -> ReadResu
     facts += [Fact("fastener", {"name": n, "kpl": k}, file_id, f"{n} X{k}KPL")
               for n, k in fastener_lines(f.texts)]
     facts += _callout_facts(text, own, file_id)
-    result = ReadResult(file_id, shapes=[shape], facts=facts, problems=list(f.problems),
-                        is_drawing=looks_like_drawing(shape),
-                        record=f if record is None else record)
-    return result
+    return ReadResult(file_id, shapes=[shape], facts=facts, problems=list(f.problems),
+                      record=f if record is None else record)
 
 
 def read_dxf_file(data: bytes, file_id: str, name: str) -> ReadResult:

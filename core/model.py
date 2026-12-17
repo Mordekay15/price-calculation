@@ -18,8 +18,10 @@ Pure: no Streamlit, no I/O beyond the ``load`` callables given in."""
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import TYPE_CHECKING, Generic, TypeVar
 
 from core.geometry import bbox_wh, length, net_area
@@ -114,16 +116,8 @@ class FlatShape:
     unit_guessed: bool = False                  # the file didn't say its unit
     drawn_blank_mm: float = 0.0                 # a profile's blank as drawn, when unfolded
     # A drawing sheet whose part the reader couldn't tell among its views:
-    # the views to choose from by hand (see ``core.fixes``).
+    # the views to choose from by hand (``PartSource.fix``, ``core.fixes``).
     views: ViewChoice | None = field(default=None, repr=False, compare=False)
-    # The lines inside the part that close into no outline, as read, and
-    # which of them the user said are drawing marks, not cuts (``core.fixes``).
-    unclosed: list[list[Point]] | None = field(default=None, repr=False, compare=False)
-    not_cut: frozenset[int] = frozenset()
-    # The outline and holes as drawn, while the user has the outer edge of
-    # the ones that cross themselves used instead (``core.fixes``).
-    drawn_rings: tuple[list[Point], list[list[Point]]] | None = field(
-        default=None, repr=False, compare=False)
 
     @property
     def size_mm(self) -> tuple[float, float]:
@@ -132,6 +126,16 @@ class FlatShape:
     @property
     def net_area_mm2(self) -> float:
         return net_area(self.outline, self.holes) if self.outline else 0.0
+
+    @cached_property
+    def fingerprint(self) -> str:
+        """What nesting depends on, as a short key: the outline and the holes
+        (to 0.01 mm). Two shapes that nest the same have the same one. Kept
+        once made: a shape is never changed after it is built (a hand fix
+        makes a new one, ``core.fixes.apply``)."""
+        rings = [self.outline, *self.holes]
+        text = ";".join(",".join(f"{x:.2f} {y:.2f}" for x, y in r) for r in rings)
+        return hashlib.sha1(text.encode()).hexdigest()[:16]
 
     @property
     def cut_length_mm(self) -> float:
@@ -151,13 +155,11 @@ class FlatShape:
 class ViewChoice:
     """A drawing sheet's views, for choosing the part by hand: the sheet's
     lines, each view's outline as it lies on the sheet and the part built
-    from it, the one chosen and the shape as it was read (without a part)."""
+    from it. Which one is chosen is a hand choice (``ShapeFix.view``)."""
 
     sheet: list[list[Point]]
     outlines: list[list[Point]]
     options: list[FlatShape]
-    unread: FlatShape | None = None
-    picked: int | None = None
 
 
 @dataclass(frozen=True)
@@ -192,11 +194,26 @@ class ReadResult:
     shapes: list[FlatShape] = field(default_factory=list)
     facts: list[Fact] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
-    is_drawing: bool = False                    # a drawing sheet, not a flat part
     record: object = field(default=None, repr=False, compare=False)
 
     def of(self, kind: str) -> list[Fact]:
         return [f for f in self.facts if f.kind == kind]
+
+
+@dataclass(frozen=True)
+class WorkRates:
+    """Rates (layer 5, but defined first: the cards start from them). What is
+    priced over more than one card: the cutting minimum per sheet (set with
+    the nesting settings) and the default setup by work phases; and the
+    Levari and welding rates the cards start from (each card can change its
+    own, ``WorkInputs`` and ``AssemblyWork``)."""
+
+    min_cut_eur_per_sheet: float = 7.0    # cutting, at least this per sheet
+    # Setup per batch by the number of work phases: 1, 2, 3 or more.
+    setup_eur: tuple[float, float, float] = (40.0, 60.0, 80.0)
+    eur_per_hit: float = 0.008            # levari, one hit, a card's default
+    weld_m_per_h: float = 1.5             # welding speed, a card's default
+    weld_eur_per_h: float = 60.0          # welding, € per hour, a card's default
 
 
 # ── 4 · Parts and assemblies ──────────────────────────────────────────────────
@@ -234,15 +251,31 @@ class Choice:
     valid: bool = True
 
 
+@dataclass(frozen=True)
+class ShapeFix:
+    """What was fixed by hand on a file whose drawing couldn't be read on its
+    own. The reader's ``FlatShape`` is left as read; ``core.fixes.apply``
+    builds the fixed shape from it and this."""
+
+    view: int | None = None                     # the view chosen as the part
+    not_cut: frozenset[int] = frozenset()       # unclosed lines that are drawing marks
+    outer_edge: bool = False                    # self-crossing rings: use their outer edge
+
+    def __bool__(self) -> bool:
+        return self.view is not None or bool(self.not_cut) or self.outer_edge
+
+
 @dataclass
 class PartSource:
     """One file on a part's card: a DXF/DWG, or a body of a STEP model, how it
-    came onto the card, and how it scored as the shape to price."""
+    came onto the card, how it scored as the shape to price, and what was
+    fixed on it by hand."""
 
     source_id: str                              # file id, or STEP file id|body key
     name: str                                   # as on the card
     linked_by: str                              # part_number | text | folder
     choice: Choice
+    fix: ShapeFix = ShapeFix()
 
 
 @dataclass(frozen=True)
@@ -300,8 +333,8 @@ class AssemblyWork:
 
     fit_min: float = 0.0                        # fitting, minutes per assembly
     weld_m: float = 0.0                         # welding, metres per assembly
-    weld_m_per_h: float = 1.5                   # welding speed
-    weld_eur_per_h: float = 60.0                # welding, € per hour
+    weld_m_per_h: float = WorkRates.weld_m_per_h      # welding speed
+    weld_eur_per_h: float = WorkRates.weld_eur_per_h  # welding, € per hour
     setup_min: float = 0.0                      # minutes per batch
     eur_per_h: float = 0.0                      # fitting and setup
     other_eur: float = 0.0                      # per assembly (packing, painting the whole…)

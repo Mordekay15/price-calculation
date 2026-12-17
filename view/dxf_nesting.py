@@ -218,9 +218,10 @@ def _run_label(n_new: int, n_stale: int, n_groups: int, running: int = 0) -> str
 
 
 def _sig(key: tuple, products: list[Product], settings: _Settings) -> str:
-    """Stable cache key: what decides the nesting — the parts (quantity,
-    nesting angles) and the sheet sizes they are nested on (those with a price
-    for the material and thickness).
+    """Stable cache key: what decides the nesting — the parts (their shape as
+    priced, with what was fixed on it by hand, quantity and nesting angles)
+    and the sheet sizes they are nested on (those with a price for the
+    material and thickness).
 
     What only prices it is left out — material, thickness, margin, the €/tn —
     so changing one keeps the result: ``_priced`` prices it again, or plans
@@ -229,8 +230,8 @@ def _sig(key: tuple, products: list[Product], settings: _Settings) -> str:
     in either mode. The Sparrow settings are saved with the result
     (``entry["nesting"]``), so changing one doesn't drop every result.
     """
-    prod_sig = ",".join(f"{p.id}:{p.source or p.id}:{p.qty}:"
-                        f"{'/'.join(map(str, p.angles))}" for p in products)
+    prod_sig = ",".join(f"{p.id}:{p.shape.fingerprint if p.shape else p.source or p.id}:"
+                        f"{p.qty}:{'/'.join(map(str, p.angles))}" for p in products)
     sizes = sorted(price_by_size(settings.lookup, key[0], key[1]))
     return f"{prod_sig}|{sizes}"
 

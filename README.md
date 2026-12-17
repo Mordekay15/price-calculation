@@ -566,9 +566,8 @@ For each group of parts that share a material and thickness,
    programs is left out. A size the
    parts don't fit says which part is too big, e.g. *ITM-072558 (3059 mm) ei
    mahdu*.
-3. Charge the sheets: sheets × one sheet's price × (1 + margin). A Monitor
-   sheet's price is Monitor's own; a supplier PDF's is its price per tonne ×
-   the sheet's weight (prices are stored per tonne so both share one lookup).
+3. Charge the sheets: sheets × one sheet's price × (1 + margin). A sheet's
+   price is the price list's price per tonne × the sheet's weight.
    The last sheet is charged only in part: the packers fill it from one end,
    and the share of its length the parts reach is rounded up to the next
    25 % (**Viimeinen levy** in the table). The rest is a remnant that goes
@@ -688,22 +687,30 @@ The app is built on `core/model.py`; data flows one way:
      (`core/step_worker.py`); each sheet body becomes
      a FlatShape, checked and laid along its length like a DXF part. The
      model is kept only as its file's ReadResult.
-   - PDF: read the first time something asks (text, Material field,
-     fasteners, BOM rows, called-out part numbers).
+   - PDF: read when dropped, under the drop's progress bar (text, Material
+     field, fasteners, BOM rows, called-out part numbers).
+
+   A ReadResult is never changed after it is read.
 3. **Facts** are what the rest of the app reads: a card's material and
    thickness (DXF/DWG texts, its PDFs' Material field and text, the STEP
    model's measured sheet), its fasteners (its Ostetut osat), an assembly
    drawing's called-out parts and BOM kpl, the BOM quantities of loose
-   parts, whether a file is a drawing sheet.
+   parts. Whether a file is a drawing sheet is worked out from its shape.
 4. **Part** (one card per part number, `view/dxf_files.py` keeps them): its
-   files as `PartSource`s, the one priced (its FlatShape is what the card
+   files as `PartSource`s, each with what was fixed on it by hand
+   (`ShapeFix`: the view chosen on a drawing sheet, lines marked as not cut,
+   the outer edge used; `core/fixes.py` builds the fixed shape from the
+   file's shape as read), the one priced (its FlatShape is what the card
    shows, Sparrow nests and the price measures), its quantity and work, its
    own bought parts, and its material and thickness as `Value`s: what the files say (with where from, or why they disagree) and
    what was chosen by hand, which wins. **Assembly** (one per part number,
    with subassemblies, its `BoughtPart`s and `AssemblyWork`). All of these
    are in `core/model.py`; `core/items.py` and `core/assemblies.py` only
    group, score and price them.
-5. Nesting and price, computed.
+5. Nesting and price, computed. A nesting is kept under a key made of what
+   it depends on: each part's shape (`FlatShape.fingerprint`), quantity and
+   angles, and the priced sheet sizes. `WorkRates` holds the rates shared
+   by the cards and the defaults each card starts from.
 
 ## How a DXF file is read
 

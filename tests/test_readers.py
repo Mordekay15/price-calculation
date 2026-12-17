@@ -7,6 +7,7 @@ import ezdxf
 import pytest
 
 from core import dwg, step
+from core.items import looks_like_drawing
 from core.model import BoughtPart, FlatShape, InputFile, Value, file_kind
 from core.readers import (
     read_dwg_file,
@@ -59,7 +60,7 @@ def test_a_dxf_gives_its_part_and_the_facts_in_its_texts():
     assert [(f.value["grade"], f.value["thickness_mm"]) for f in r.of("material")] \
         == [("S355", 3.0)]
     assert r.of("fastener")[0].value == {"name": "M5-PURISTEMUTTERIT", "kpl": 4}
-    assert not r.is_drawing
+    assert not looks_like_drawing(shape)
 
 
 def test_a_dwg_is_converted_then_read_like_a_dxf(monkeypatch, tmp_path):

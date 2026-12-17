@@ -16,12 +16,20 @@ import time
 import unicodedata
 from types import SimpleNamespace
 
+from core import fixes
 from core.archive import ArchiveError, is_zip, unpack
 from core.dxf import DxfFile
-from core.items import STEP_CHOICE, Source, choose, group_sources, score_dxf
+from core.items import (
+    STEP_CHOICE,
+    Source,
+    choose,
+    group_sources,
+    looks_like_drawing,
+    score_dxf,
+)
 from core.linking import base_key
 from core.linking import bom_quantities as _bom_quantities
-from core.model import FlatShape, InputFile, Part, PartSource, file_kind
+from core.model import FlatShape, InputFile, Part, PartSource, ShapeFix, file_kind
 from core.step import available as step_available
 from core.step import bends_on
 from view import assemblies, attachments, bom, bought, files, material_agent
@@ -32,6 +40,8 @@ from view.work import AUTO_SHOWN
 PARTS   = "dxf_parts"         # {card id: Part}: each card's files and values
 _HIDDEN  = "dxf_hidden"        # model parts removed from the cards
 _BEND_LINES = "dxf_bend_lines"  # {(card, shape, flat): STEP bend lines on the DXF}
+_FIX_INDEX = "dxf_fix_index"   # (the cards, {source id: ShapeFix}): see ``_fixes``
+_FIXED  = "dxf_fixed_shapes"   # {source id: (as read, ShapeFix, fixed shape)}
 _INBOX   = "dxf_inbox"         # bumped to give the uploader a fresh, empty key
 FILL_ASKED = "dxf_fill_asked" # the "same material for the others?" question is answered
 _DUPES   = "dxf_dupes"         # (names of dropped files already on a card, warn until)
@@ -353,7 +363,7 @@ def part(cid: str) -> Part | None:
     return parts().get(cid)
 
 
-def shape_of(sid: str) -> FlatShape | None:
+def read_shape(sid: str) -> FlatShape | None:
     """A source's part as its reader read it (a DXF or DWG file, or a body of
     a STEP model, ``"{file id}|{body key}"``)."""
     fid, _, body = sid.partition("|")
@@ -361,6 +371,55 @@ def shape_of(sid: str) -> FlatShape | None:
         return None
     res = files.result(fid)
     return next((s for s in res.shapes if s.origin == sid), None) if res else None
+
+
+def _fixes() -> dict[str, ShapeFix]:
+    """``{source id: ShapeFix}`` of the sources fixed by hand, from the cards'
+    ``PartSource``s (an index, made again when the cards are)."""
+    ps, memo = parts(), st.session_state.get(_FIX_INDEX)
+    if memo is None or memo[0] is not ps:
+        memo = (ps, {s.source_id: s.fix for p in ps.values() for s in p.sources if s.fix})
+        st.session_state[_FIX_INDEX] = memo
+    return memo[1]
+
+
+def fix_of(sid: str) -> ShapeFix:
+    """What was fixed by hand on a source."""
+    return _fixes().get(sid, ShapeFix())
+
+
+def set_fix(sid: str, fix: ShapeFix) -> None:
+    """Keep a hand fix on the source's ``PartSource``; the card is scored
+    and drawn again from it on the next run (``sync``)."""
+    for p in parts().values():
+        for s in p.sources:
+            if s.source_id == sid:
+                s.fix = fix
+    index = _fixes()
+    index.pop(sid, None)
+    if fix:
+        index[sid] = fix
+
+
+def _is_drawing(sid: str) -> bool:
+    """A drawing sheet rather than a part: as read, or as the view chosen on
+    it (lines or edges fixed on the part don't move it to another card)."""
+    read = read_shape(sid)
+    return read is not None and looks_like_drawing(fixes.picked(read, fix_of(sid).view))
+
+
+def shape_of(sid: str) -> FlatShape | None:
+    """A source's part as it is priced: as read, with what was fixed on it
+    by hand (``core.fixes.apply``)."""
+    read = read_shape(sid)
+    fix = fix_of(sid)
+    if read is None or not fix:
+        return read
+    done = st.session_state.setdefault(_FIXED, {})
+    was = done.get(sid)
+    if was is None or was[0] is not read or was[1] != fix:
+        was = done[sid] = (read, fix, fixes.apply(read, fix))
+    return was[2]
 
 
 def cards() -> dict[str, FlatShape]:
@@ -387,8 +446,9 @@ def sync() -> list[tuple[str, FlatShape]]:
                 for fid, d in dwgs.items()]
                + bom.sources(_hidden(), folder_of))
     linked: dict[str, str] = {}
-    groups = group_sources(sources, lambda sid: sid in dwgs and files.result(sid).is_drawing,
+    groups = group_sources(sources, lambda sid: sid in dwgs and _is_drawing(sid),
                            _pdf_texts(), linked)
+    fixed = _fixes()
     store, new = {}, {}
     for members in groups:
         cid = members[0]
@@ -400,7 +460,8 @@ def sync() -> list[tuple[str, FlatShape]]:
         by_user = was.chosen_by_user if was is not None else None
         chosen = choose(scores, by_user) or members[0]
         store[cid] = shape_of(chosen)
-        sources = [PartSource(m, shape_of(m).name, linked.get(m, "part_number"), scores[m])
+        sources = [PartSource(m, shape_of(m).name, linked.get(m, "part_number"), scores[m],
+                              fixed.get(m, ShapeFix()))
                    for m in members]
         if was is None:
             new[cid] = Part(cid, sources, chosen, blank)

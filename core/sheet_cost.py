@@ -96,8 +96,8 @@ class SheetOption:
 
     @property
     def base_sheet_eur(self) -> float:
-        """One sheet at its list price (a Monitor sheet price, or a price
-        list's €/tn × the sheet's weight)."""
+        """One sheet at its list price: the price list's €/tn × the sheet's
+        weight."""
         return self.base_ppt * self.sheet_weight_kg / 1000
 
     @property
@@ -358,8 +358,7 @@ def _price(option: SheetOption, base_ppt: float, margin_pct: float, thickness_mm
     """``option`` (its sheets already counted) priced per sheet: the sheets
     charged × one sheet's price with the margin. Prices are stored per tonne
     (``base_ppt``) so every price list shares one lookup; a sheet's price is
-    that × its weight, which for a Monitor sheet is Monitor's own price. Its
-    ``bill_rate_ppt`` spreads the total over the pieces by weight, so the
+    that × its weight. Its ``bill_rate_ppt`` spreads the total over the pieces by weight, so the
     pieces summary adds up to the sheet total."""
     option.base_ppt = base_ppt
     option.adjusted_ppt = base_ppt * (1 + margin_pct / 100)

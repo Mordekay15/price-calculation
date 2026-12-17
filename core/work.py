@@ -13,7 +13,7 @@ import bisect
 import re
 from dataclasses import dataclass, replace
 
-from core.model import BoughtPart
+from core.model import BoughtPart, WorkRates
 
 LASER, PUNCH = "laser", "punch"
 
@@ -92,17 +92,6 @@ def laser_speed(material: str | None, thickness_mm: float | None) -> LaserSpeed 
 
 # ── Rates and inputs ──────────────────────────────────────────────────────────
 
-@dataclass(frozen=True)
-class WorkRates:
-    """What is priced over more than one card: the cutting minimum per sheet
-    (set with the nesting settings) and the default setup by work phases.
-    Every other rate is on the card (``WorkInputs``)."""
-
-    min_cut_eur_per_sheet: float = 7.0    # cutting, at least this per sheet
-    # Setup per batch by the number of work phases: 1, 2, 3 or more.
-    setup_eur: tuple[float, float, float] = (40.0, 60.0, 80.0)
-
-
 def weld_eur(metres: float, m_per_h: float, eur_per_h: float) -> float:
     """Welding ``metres`` at ``m_per_h`` and ``eur_per_h``."""
     return metres / m_per_h * eur_per_h if m_per_h else 0.0
@@ -118,7 +107,7 @@ class WorkInputs:
     cut_length_m: float = 0.0
     laser: LaserSpeed | None = None       # None: no speed known, laser unpriced
     hits: int = 0
-    eur_per_hit: float = 0.008            # levari, one hit
+    eur_per_hit: float = WorkRates.eur_per_hit    # levari, one hit
     bends: int = 0
     eur_per_bend: float = 0.20
     threads: int = 0
@@ -130,8 +119,8 @@ class WorkInputs:
     # ``fasteners`` is only their count. None: the count × the two prices.
     bought: tuple[BoughtPart, ...] | None = None
     weld_m: float = 0.0
-    weld_m_per_h: float = 1.5
-    weld_eur_per_h: float = 60.0
+    weld_m_per_h: float = WorkRates.weld_m_per_h
+    weld_eur_per_h: float = WorkRates.weld_eur_per_h
     subcontract_eur: float = 0.0          # per piece
     setup_eur: float | None = None
 
