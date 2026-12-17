@@ -6,7 +6,7 @@ DXFs for production (see ``core.batches``, ``core.quote``)."""
 from __future__ import annotations
 
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from core.assemblies import fit_eur, per_unit, tops, tree_prices
 from core.batches import (
@@ -159,11 +159,15 @@ def render_batch_prices(products: list[Product], prices: dict[str, float],
     assemblies = [a for a in assemblies or [] if a.parts or a.bought or a.children]
     in_assembly = per_unit(assemblies)
     # Per card: a loose part's one order is its card's Määrä; a part in an
-    # assembly is still kpl / kokoonpano (one of each assembly).
+    # assembly is still kpl / kokoonpano (one of each assembly). One sold on
+    # its own too is priced for both, its own line for its own kpl.
+    sold_loose = {pc.product.id: pc.product.sold_loose for pc in costs
+                  if pc.product.id in in_assembly and pc.product.sold_loose}
     parts = [BatchPart(pc.product.id, group_of[pc.product.id], pc.kg,
                        pc.product.work,
-                       in_assembly.get(pc.product.id,
-                                       max(int(pc.product.qty), 1) if per_card() else 1))
+                       in_assembly[pc.product.id] + sold_loose.get(pc.product.id, 0)
+                       if pc.product.id in in_assembly
+                       else max(int(pc.product.qty), 1) if per_card() else 1)
              for pc in costs]
     rates = current_rates(key)
     by_part = batch_prices(parts, group_sheets, sizes, rates)
@@ -171,15 +175,23 @@ def render_batch_prices(products: list[Product], prices: dict[str, float],
     def name(pc) -> str:
         return str(pc.product.name or pc.index + 1)
 
+    def own(pid: str) -> tuple:
+        """A part's own line's prices: all it is priced at, or the kpl it is
+        sold on its own besides its assemblies."""
+        if pid not in sold_loose:
+            return tuple(by_part[pid])
+        return tuple(replace(bp, qty=q * sold_loose[pid]) for q, bp in zip(sizes, by_part[pid]))
+
+    on_own = [pc for pc in costs if pc.product.id not in in_assembly or pc.product.id in sold_loose]
     lines = [QuoteLine(name(pc), pc.product.material or "", pc.product.thickness or "",
-                       tuple(by_part[pc.product.id]))
-             for pc in costs if pc.product.id not in in_assembly]
+                       own(pc.product.id))
+             for pc in on_own]
     names = {pc.product.id: name(pc) for pc in costs}
     works = {pc.product.id: pc.product.work for pc in costs}
     # Each line's └ rows in the table: a loose part's own bought parts, an
     # assembly's parts (each with its own bought parts), bought parts and work.
     subs: list[list[dict]] = [_bought_rows(works[pc.product.id], 1, 1, len(sizes))
-                              for pc in costs if pc.product.id not in in_assembly]
+                              for pc in on_own]
     priced: list[tuple[Assembly, dict, tuple]] = []     # for the breakdown
     units = {pid: [p.unit for p in by_part[pid]] for pid in by_part}
     tree = tree_prices(assemblies, units, sizes)

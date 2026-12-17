@@ -265,6 +265,14 @@ def _render_part_cards(parts, materials: list[str], lookup: dict,
     index = {fid: idx for idx, (fid, _) in enumerate(parts)}
     in_tree = assemblies.current(card_of)
     per_assembly = per_unit(in_tree)            # card id: kpl in its assemblies
+
+    def sold_loose(fid: str) -> bool:
+        """In an assembly and ticked to be sold on its own too (the tick as
+        just clicked, before its card writes it to the Part)."""
+        p = card_part(fid)
+        return (fid in per_assembly and p is not None
+                and bool(ss.get(f"dxf_loose_{fid}", p.sold_loose > 0)))
+
     doc_links = card_docs()
     in_boms = bom_quantities()                  # card id: (kpl, BOMs)
     products: dict[int, Product | None] = {}
@@ -275,8 +283,10 @@ def _render_part_cards(parts, materials: list[str], lookup: dict,
     # several get the bulk edit.
     rank = {c: n for n, a in reversed(list(enumerate(in_tree)))
             for c in (*a.parts, *filter(None, [drawing_of.get(a.id)]))}
-    home = {c: in_tree[n].name for c, n in rank.items()}
-    listed = sorted(range(len(parts)), key=lambda i: (rank.get(parts[i][0], -1), i))
+    home = {c: in_tree[n].name + (" · myös erikseen" if sold_loose(c) else "")
+            for c, n in rank.items()}
+    listed = sorted(range(len(parts)), key=lambda i: (
+        -1 if sold_loose(parts[i][0]) else rank.get(parts[i][0], -1), i))
     picked = [listed[r] for r in (ss.get(_TABLE) or {}).get("selection", {}).get("rows", [])
               if r < len(listed)] if view == TABLE else []
 
@@ -297,7 +307,7 @@ def _render_part_cards(parts, materials: list[str], lookup: dict,
                                                     per_assembly.get(fid, 0), in_boms.get(fid))
 
     loose = [idx for idx, (fid, _) in enumerate(parts)
-             if fid not in per_assembly and fid not in drawing_of.values()]
+             if (fid not in per_assembly or sold_loose(fid)) and fid not in drawing_of.values()]
     if not loose:
         st.caption("Kaikki osat ovat kokoonpanoissa.")
     draw(loose, _PAGE)
@@ -314,7 +324,9 @@ def _render_part_cards(parts, materials: list[str], lookup: dict,
                 f"#{i + 1} {parts[i][1].name} × {cids[parts[i][0]]}" for i in mine))
         elsewhere = [i for i in mine if i in products]
         for i in elsewhere:
-            st.caption(f"#{i + 1} · {parts[i][1].name}: kortti on toisessa kokoonpanossa.")
+            where = "osissa (myydään myös erikseen)" if sold_loose(parts[i][0]) \
+                else "toisessa kokoonpanossa"
+            st.caption(f"#{i + 1} · {parts[i][1].name}: kortti on {where}.")
         draw([i for i in mine if i not in products], f"{_PAGE}_{aid}")
 
     assemblies.render(card_of, draw_assembly, evict)
@@ -516,6 +528,7 @@ def _render_part_config(
 
     return Product(fid, item.material.value, item.thickness.value, size[0], size[1],
                    item.qty.value, item.work, name=shape.name, shape=shape, angles=angles,
+                   sold_loose=item.sold_loose if in_assembly else 0,
                    # What was fixed by hand is part of what is nested.
                    source=item.chosen
                    + (f"#{shape.views.picked}" if shape.views is not None else "")
@@ -622,14 +635,19 @@ def _render_part_inputs(fid: str, materials: list[str], lookup: dict,
     if not note and not material and (check := p.material.conflict):
         st.warning(f"Piirustuksissa on eri materiaaleja ({check}). Valitse materiaali.")
     batch = max(current_sizes())
+    # Nested for the assembly and, sold on its own too, for its own line.
+    loose = _render_sold_loose(fid, p) if per_assembly else 0
+    per = per_assembly + loose
+    each = (f"{per_assembly} kpl / kokoonpano" + (f" + {loose} erikseen" if loose else "")
+            if per_assembly else "")
     if in_bom and not per_assembly:
         auto, why = in_bom[0], f"BOM: {in_bom[0]} kpl ({', '.join(in_bom[1])})"
     elif per_card():
-        auto = max(per_assembly, 1)
-        why = f"{per_assembly} kpl / kokoonpano" if per_assembly else "1 kpl"
+        auto = max(per, 1)
+        why = each or "1 kpl"
     else:
-        auto = max(per_assembly, 1) * batch
-        why = ((f"{per_assembly} kpl / kokoonpano × " if per_assembly else "")
+        auto = max(per, 1) * batch
+        why = ((f"({each}) × " if loose else f"{each} × " if each else "")
                + f"suurin eräkoko {batch} (Eräkoot, sivun ylälaidassa)")
     if per_card():
         # The card's Määrä is what is priced (the Eräkoot switch off).
@@ -644,6 +662,24 @@ def _render_part_inputs(fid: str, materials: list[str], lookup: dict,
     p.qty.auto, p.qty.source = int(auto), why
     p.qty.set(qty)
     return material, thickness, qty
+
+
+def _render_sold_loose(fid: str, p: Part) -> int:
+    """A card in an assembly can be sold on its own as well (spare parts):
+    ticked, it is also a line of its own on the quote and drawn with the
+    loose parts. Returns its kpl per order besides the assembly's."""
+    ticked = st.checkbox("Myydään myös erikseen", value=p.sold_loose > 0, key=f"dxf_loose_{fid}",
+                         help="Osa on kokoonpanossa, mutta sitä myydään myös omana "
+                              "tarjousrivinään (esim. varaosina). Se näkyy silloin myös "
+                              "irto-osissa.")
+    n = 0
+    if ticked:
+        n = 1
+        if per_card():
+            n = max(int(st.number_input("Erikseen (kpl)", min_value=1, step=1,
+                                        value=max(p.sold_loose, 1), key=f"dxf_loose_q_{fid}")), 1)
+    p.sold_loose = n
+    return n
 
 
 @dataclass

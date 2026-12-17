@@ -157,6 +157,23 @@ def test_the_parts_table_lists_an_assemblys_parts_under_it():
     assert list(table["Kokoonpano"]) == ["🧩 runko", "🧩 runko"]
 
 
+def test_an_assembly_part_ticked_sold_loose_is_drawn_with_the_loose_parts():
+    from streamlit.testing.v1 import AppTest
+
+    from view.dxf_files import PARTS
+
+    at = AppTest.from_file("step_page.py", default_timeout=60)
+    at.session_state["with_assemblies"] = True
+    at.run()
+    assert not at.exception
+    box = next(c for c in at.checkbox if c.key.startswith("dxf_loose_"))
+    fid = box.key.removeprefix("dxf_loose_")
+    box.check().run()
+    assert not at.exception
+    assert at.session_state[PARTS][fid].sold_loose == 1
+    assert any("myydään myös erikseen" in c.value for c in at.caption)
+
+
 def test_a_parts_flat_drawing_model_and_pdf_make_one_card():
     # Kate's ITM-072558 folder: the flat DXF, the drawing as DXF (A4 frame and
     # title block naming ITM-072558.A), the model (body "Part1") and the PDF.

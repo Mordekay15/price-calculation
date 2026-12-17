@@ -282,6 +282,9 @@ class Part:
     bought: list[BoughtPart] = field(default_factory=list)   # its own: fasteners, per piece
     bought_lines: list | None = None            # the drawing's lines ``bought`` was read from
     version: int = 0                            # bumped to give its widgets new keys
+    # In an assembly and sold on its own as well (spare parts): kpl of it per
+    # order besides the assembly's, its own quote line; 0 = only in the assembly.
+    sold_loose: int = 0
 
     @property
     def members(self) -> list[str]:
@@ -362,4 +365,5 @@ class Product:
     angles: tuple[int, ...] | None = None       # its own nesting angles, None = the run's
     source: str = ""                            # the file priced (its Part's ``chosen``)
     index: int = 0                              # its place among all products (colour, #N)
+    sold_loose: int = 0                         # in an assembly, kpl also sold on its own
 

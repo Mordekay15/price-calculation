@@ -91,6 +91,36 @@ def test_the_quote_table_shows_an_assembly_line_with_its_parts():
     assert float(steps["Arvo €"].iloc[-2]) == pytest.approx(rows["1 kpl, €/kpl"][1], abs=0.01)
 
 
+def test_a_part_sold_loose_as_well_is_also_a_line_of_its_own():
+    from streamlit.testing.v1 import AppTest
+
+    def page():
+        from core.model import Assembly, Product
+        from core.work import LaserSpeed, WorkInputs
+        from view.quote import render_batch_prices
+
+        work = WorkInputs(cut_length_m=1.0, laser=LaserSpeed(10, 0.05), setup_eur=0.0)
+        products = [Product(id=i, name=f"{i}.dxf", material="S235", thickness="2", width=100.0,
+                            height=50.0, qty=1, work=work, sold_loose=n)
+                    for i, n in (("a", 1), ("b", 0))]
+        group = ("S235", "2")
+        render_batch_prices(
+            products, {p.id: 1000.0 for p in products}, {group: products},
+            {group: 1}, {group: 50.0}, lead="Osa", key="t",
+            assemblies=[Assembly("x", "Runko", {"a": 2, "b": 1})])
+
+    at = AppTest.from_function(page, default_timeout=30)
+    at.session_state["quote_batches"] = True    # Eräkoot on
+    at.run()
+    assert not at.exception
+    rows = at.dataframe[0].value
+    assert list(rows["Osa"]) == ["a.dxf", "🧩 Runko", "\u2003└ a.dxf × 2", "\u2003└ b.dxf × 1"]
+    # Its own line is 1 per batch; it is priced at 2 + 1 per batch.
+    assert list(rows["Määrä"])[0] == "1 · 5 · 10"
+    assert list(at.dataframe[1].value["Kpl erässä"]) == [3, 1]
+    assert rows["1 kpl, €/kpl"][0] == pytest.approx(rows["1 kpl, €/kpl"][2] / 2, abs=0.01)
+
+
 def test_the_quote_table_shows_a_subassembly_inside_its_parent_only():
     from streamlit.testing.v1 import AppTest
 
